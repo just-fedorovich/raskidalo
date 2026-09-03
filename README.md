@@ -12,3 +12,9 @@ City data: [GeoNames](https://www.geonames.org/), licensed under CC BY 4.0.
 
 Privacy Policy: https://just_fedorovich.github.io/raskidalo/privacy
 Terms: https://just_fedorovich.github.io/raskidalo/terms
+
+## Лицензия
+
+Код — source-available по лицензии PolyForm Strict 1.0.0 (см. LICENSE.txt):
+читать и изучать можно, а распространять, изменять, делать форки и
+использовать коммерчески — только с письменного разрешения правообладателя.
