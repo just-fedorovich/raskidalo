@@ -1,4 +1,4 @@
-"""friend_links: у каждой стороны дружбы своя строка (ADR-22)
+"""friend_links: у каждой стороны дружбы своя строка (ADR-23)
 
 Revision ID: f1c6d9a4b027
 Revises: f1b6d94a7c02
