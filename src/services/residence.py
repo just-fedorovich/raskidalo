@@ -21,9 +21,9 @@ from src.db.base import SessionLocal
 from src.db.models import CountryStay, Location, VisibilitySettings
 from src.services.clock import utcnow
 
-# Включить вместе с новой политикой: старая обещает не хранить историю
-# перемещений. Пока выключено, базу определяет текущий город.
-KEEP_HISTORY = False
+# История описана в docs/privacy.md. Меняя расчёт или срок, поправь и политику.
+# Если выключить, новые отметки не пишутся, а старые остаются в базе.
+KEEP_HISTORY = True
 
 YEAR = timedelta(days=365)
 

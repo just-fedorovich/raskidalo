@@ -331,8 +331,9 @@ class MovingTest(SplitCase):
         def day(number: int) -> date:
             return date(2027, 1, 1) + timedelta(days=number)
 
-        residence.daily(day(0))
-        self.assertEqual(stays(IVAN), [], "до новой политики историю не ведём")
+        with patch.object(residence, "KEEP_HISTORY", False):
+            residence.daily(day(0))
+        self.assertEqual(stays(IVAN), [], "выключенная история не пишется")
         with SessionLocal.begin() as s:
             for location in s.scalars(select(models.Location)):
                 location.updated_at_utc = datetime(2027, 1, 1)
