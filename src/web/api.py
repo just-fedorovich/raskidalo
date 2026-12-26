@@ -6,6 +6,7 @@
 """
 
 import asyncio
+import logging
 from base64 import b64encode
 from datetime import date, timedelta
 from functools import partial
@@ -67,6 +68,8 @@ from src.services.trips import (
 )
 from src.services.users import refresh_name, update_name
 from src.services.viewing import view_user
+
+log = logging.getLogger(__name__)
 
 routes = web.RouteTableDef()
 BOT = web.AppKey("bot", Bot)
@@ -215,6 +218,18 @@ def _home_response(user_id: int) -> web.Response:
         return web.json_response(_home(session, user_id))
 
 
+async def _has_main_app(bot: Bot) -> bool:
+    """Есть ли у бота «главное приложение» (@BotFather): ярлык открывает только его.
+
+    Ответ живёт до перезапуска: включили в @BotFather — перезапустить бота.
+    """
+    try:
+        return bool((await bot.me()).has_main_web_app)
+    except Exception:  # без ярлыка карта работает
+        log.warning("Не узнал, есть ли у бота главное приложение", exc_info=True)
+        return False
+
+
 @routes.get("/api/home")
 async def home(request: web.Request) -> web.Response:
     user_id = request["user"].id
@@ -224,6 +239,8 @@ async def home(request: web.Request) -> web.Response:
         data = _home(session, user_id)
         if request.query.get("open"):
             track(session, "webapp_opened", user_id, {"found": len(data["pins"])})
+    if request.query.get("open"):
+        data["shortcut"] = await _has_main_app(request.app[BOT])
     return web.json_response(data)
 
 
