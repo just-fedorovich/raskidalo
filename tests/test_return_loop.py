@@ -21,6 +21,7 @@ from aiogram.methods import AnswerCallbackQuery, SendMessage  # noqa: E402
 from aiogram.types import CallbackQuery, Chat, Message, Update, User as TgUser  # noqa: E402
 from alembic import command  # noqa: E402
 from alembic.config import Config  # noqa: E402
+from sqlalchemy import text  # noqa: E402
 
 from src import jobs  # noqa: E402
 from src.db.base import SessionLocal, engine  # noqa: E402
@@ -35,6 +36,7 @@ from src.db.models import (  # noqa: E402
 from src.handlers import friends, location, nearby, settings, viewing  # noqa: E402
 from src.services.clock import utcnow  # noqa: E402
 from src.services.locations import set_location  # noqa: E402
+from src.services.nearby import take_arrivals, take_city_checks  # noqa: E402
 
 ANYA, BORYA, VIKA = 1, 2, 3
 HAIFA, MOSCOW, EILAT = 10, 20, 30
@@ -82,7 +84,16 @@ class ReturnLoopTest(unittest.IsolatedAsyncioTestCase):
             config = Config("alembic.ini")
             command.upgrade(config, "head")
             command.downgrade(config, "8a0c5e1d2f47")
+            with engine.begin() as c:
+                c.execute(text("INSERT INTO countries VALUES ('IL', 'Израиль', 'Israel')"))
+                c.execute(text("INSERT INTO cities VALUES (1, 'IL', 'Х', 'H', NULL, 0, 0, 'UTC')"))
+                c.execute(text("INSERT INTO users (telegram_id, created_at_utc)"
+                               " VALUES (9, '2026-08-01 00:00:00.000000')"))
+                c.execute(text("INSERT INTO locations VALUES (9, 'IL', 1,"
+                               " '2026-08-01 00:00:00.000000')"))
             command.upgrade(config, "head")
+        with SessionLocal() as s, patch("src.services.nearby.local_hour", return_value=12):
+            cls.after_migration = (take_arrivals(s), take_city_checks(s))
 
     @classmethod
     def tearDownClass(cls) -> None:
@@ -152,6 +163,9 @@ class ReturnLoopTest(unittest.IsolatedAsyncioTestCase):
                 loc.announce_at_utc = utcnow() - timedelta(seconds=1)
         self.tg.calls.clear()
         await jobs.announce_arrivals(self.bot)
+
+    async def test_release_day_is_quiet(self) -> None:
+        self.assertEqual(self.after_migration, ([], []))
 
     async def test_arrival_reaches_only_friends_in_same_city(self) -> None:
         self.befriend(ANYA, BORYA)
