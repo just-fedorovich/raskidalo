@@ -1,6 +1,8 @@
 ﻿from urllib.parse import quote
 
-from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
+from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup, WebAppInfo
+
+from src.config.settings import WEBAPP_URL
 
 AUTHOR_URL = "https://t.me/fedorovich?text=" + quote("Привет! Я насчёт Raskidalo: ")
 
@@ -14,8 +16,16 @@ NEW_USER_KB = InlineKeyboardMarkup(
     ]
 )
 
+# Кнопка есть, только когда webapp включён (Этап 15).
+_WEBAPP_ROWS = (
+    [[InlineKeyboardButton(text="🗺 Карта своих", web_app=WebAppInfo(url=WEBAPP_URL))]]
+    if WEBAPP_URL
+    else []
+)
+
 MAIN_MENU_KB = InlineKeyboardMarkup(
     inline_keyboard=[
+        *_WEBAPP_ROWS,
         [InlineKeyboardButton(text="✈️ Еду в город", callback_data="trip")],
         [InlineKeyboardButton(text="📍 Обновить город", callback_data="set_city")],
         [

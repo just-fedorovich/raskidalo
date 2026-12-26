@@ -18,6 +18,7 @@ from src.handlers.settings import router as settings_router
 from src.handlers.start import router as start_router
 from src.handlers.trips import router as trips_router
 from src.services.scrub import scrub_event
+from src.web.server import start_webapp
 
 if SENTRY_DSN:
     sentry_sdk.init(
@@ -25,6 +26,8 @@ if SENTRY_DSN:
         environment=ENV,
         # В локальных переменных лежат имена, города и тексты сообщений людей.
         include_local_variables=False,
+        # В запросах webapp — города и @username.
+        max_request_body_size="never",
         # Ctrl+C — штатная остановка, не ошибка: в Sentry не репортим.
         ignore_errors=[KeyboardInterrupt],
         # Токен бота входит в URL Bot API — вырезаем его до отправки.
@@ -54,10 +57,13 @@ async def main() -> None:
     # Последним: он разбирает любой текст, который не забрали остальные.
     dp.include_router(trips_router)
     jobs = asyncio.create_task(run_jobs(bot))
+    webapp = await start_webapp(bot)
     try:
         await dp.start_polling(bot)
     finally:
         jobs.cancel()
+        if webapp is not None:
+            await webapp.cleanup()
 
 
 if __name__ == "__main__":
