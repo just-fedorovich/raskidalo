@@ -12,9 +12,9 @@ import secrets
 from datetime import datetime, timedelta
 
 from sqlalchemy import delete, func, select, update
-from sqlalchemy.orm import Session, aliased
+from sqlalchemy.orm import Session
 
-from src.db.models import FriendLink, User, VisibilitySettings
+from src.db.models import FriendLink, Location, User, VisibilitySettings
 from src.services.clock import utcnow
 
 
@@ -35,35 +35,70 @@ def find_user_by_username(session: Session, username: str) -> User | None:
     )
 
 
-def _other_ids(user_id: int, status: str, direction: str | None = None):
-    """Запрос: id тех, кто на другой стороне связей user_id."""
-    mine, theirs = aliased(FriendLink), aliased(FriendLink)
-    query = (
-        select(theirs.owner_id)
-        .join(mine, mine.link_id == theirs.link_id)
-        .where(
-            mine.owner_id == user_id,
-            theirs.owner_id != user_id,
-            mine.status == status,
+def _other_ids(
+    session: Session,
+    user_id: int,
+    status: str,
+    direction: str | None = None,
+    before: datetime | None = None,
+) -> list[int]:
+    """id тех, кто на другой стороне связей user_id.
+
+    Два запроса, а не один: вторая сторона может быть в другой базе.
+    """
+    mine = select(FriendLink.link_id).where(
+        FriendLink.owner_id == user_id, FriendLink.status == status
+    )
+    if direction:
+        mine = mine.where(FriendLink.direction == direction)
+    if before:
+        mine = mine.where(FriendLink.created_at_utc < before)
+    link_ids = session.scalars(mine).all()
+    if not link_ids:
+        return []
+    return list(
+        session.scalars(
+            select(FriendLink.owner_id).where(
+                FriendLink.link_id.in_(link_ids), FriendLink.owner_id != user_id
+            )
         )
     )
-    return query.where(mine.direction == direction) if direction else query
+
+
+def _people(session: Session, ids: list[int]) -> list[User]:
+    """Люди вместе с городом и настройками.
+
+    Всё берётся тремя запросами сразу: дальше session.get находит их в
+    памяти, а не ходит в базу за каждым другом отдельно.
+    """
+    if not ids:
+        return []
+    loaded = session.info.setdefault("loaded", [])  # иначе сессия их забудет
+    for model in (Location, VisibilitySettings):
+        loaded += session.scalars(select(model).where(model.user_id.in_(ids)))
+    users = session.scalars(select(User).where(User.telegram_id.in_(ids))).all()
+    loaded += users
+    return [user for user in users if user.deleted_at_utc is None]
 
 
 def friend_ids(session: Session, user_id: int) -> list[int]:
-    return list(session.scalars(_other_ids(user_id, "mutual")))
+    ids = _other_ids(session, user_id, "mutual")
+    _people(session, ids)
+    return ids
 
 
 def get_friendship(session: Session, user_id: int, other_id: int) -> FriendLink | None:
     """Строка user_id о связи с other_id."""
-    theirs = aliased(FriendLink)
+    if user_id == other_id:
+        return None  # сам себе не друг
+    theirs = session.scalars(
+        select(FriendLink.link_id).where(FriendLink.owner_id == other_id)
+    ).all()
+    if not theirs:
+        return None
     return session.scalar(
-        select(FriendLink)
-        .join(theirs, theirs.link_id == FriendLink.link_id)
-        .where(
-            FriendLink.owner_id == user_id,
-            theirs.owner_id == other_id,
-            theirs.owner_id != user_id,  # сам себе не друг
+        select(FriendLink).where(
+            FriendLink.owner_id == user_id, FriendLink.link_id.in_(theirs)
         )
     )
 
@@ -222,43 +257,17 @@ def incoming_before(session: Session, user_id: int, moment: datetime) -> list[in
     Строго раньше: часы могут стоять несколько миллисекунд, и заявка, пришедшая
     сразу после показа списка, получит ту же метку. Её принимать нельзя.
     """
-    mine = aliased(FriendLink)
-    shown = select(mine.link_id).where(
-        mine.owner_id == user_id, mine.created_at_utc < moment
-    )
-    theirs = aliased(FriendLink)
-    return list(
-        session.scalars(
-            select(theirs.owner_id).where(
-                theirs.link_id.in_(shown),
-                theirs.owner_id.in_(_other_ids(user_id, "pending", "in")),
-            )
-        )
-    )
+    return _other_ids(session, user_id, "pending", "in", before=moment)
 
 
 def incoming_requests(session: Session, user_id: int) -> list[User]:
     """Кто прислал user_id заявки, ожидающие ответа."""
-    return list(
-        session.scalars(
-            select(User).where(
-                User.telegram_id.in_(_other_ids(user_id, "pending", "in")),
-                User.deleted_at_utc.is_(None),
-            )
-        )
-    )
+    return _people(session, _other_ids(session, user_id, "pending", "in"))
 
 
 def list_friends(session: Session, user_id: int) -> list[User]:
     """Все взаимные друзья user_id."""
-    return list(
-        session.scalars(
-            select(User).where(
-                User.telegram_id.in_(_other_ids(user_id, "mutual")),
-                User.deleted_at_utc.is_(None),
-            )
-        )
-    )
+    return _people(session, _other_ids(session, user_id, "mutual"))
 
 
 def remove_friend(session: Session, user_id: int, other_id: int) -> bool:

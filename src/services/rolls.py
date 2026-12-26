@@ -78,19 +78,19 @@ def is_marked(session: Session, key: str, user_id: int) -> bool:
 
 def others(session: Session, key: str, user_id: int) -> list[User]:
     """Кто ещё отметился в этом чате, свежие сверху."""
-    return list(
-        session.scalars(
-            select(User)
-            .join(RollMark, RollMark.user_id == User.telegram_id)
-            .where(
-                RollMark.chat_key == key,
-                RollMark.user_id != user_id,
-                User.deleted_at_utc.is_(None),
-                _fresh(),
-            )
-            .order_by(RollMark.created_at_utc.desc())
+    rows = session.execute(
+        select(User, RollMark.created_at_utc)
+        .join(RollMark, RollMark.user_id == User.telegram_id)
+        .where(
+            RollMark.chat_key == key,
+            RollMark.user_id != user_id,
+            User.deleted_at_utc.is_(None),
+            _fresh(),
         )
-    )
+    ).all()
+    # Не ORDER BY: люди могут прийти из двух баз (src/db/split.py).
+    rows.sort(key=lambda row: row.created_at_utc, reverse=True)
+    return [row.User for row in rows]
 
 
 def move_chat(session: Session, old_chat_id: int, new_chat_id: int) -> None:

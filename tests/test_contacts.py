@@ -259,9 +259,18 @@ class ContactsTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.link(GHOST, ANYA).source, "chat")
         self.assertIn(f"fr_accept:{GHOST}", self.buttons(ANYA))
         with SessionLocal.begin() as s:
-            self.assertNotIn(str(CHAT), s.query(RollMark).first().chat_key)
+            self.assertNotIn(str(CHAT), s.query(RollMark).all()[0].chat_key)
             delete_account(s, GHOST)
             self.assertEqual([m.user_id for m in s.query(RollMark)], [ANYA])
+
+    async def test_roll_shows_latest_first(self) -> None:
+        for minutes, user_id in ((3, BORYA), (1, VIKA), (2, ANYA)):
+            moment = utcnow() - timedelta(minutes=minutes)
+            with patch("src.services.rolls.utcnow", return_value=moment), SessionLocal.begin() as s:
+                rolls.mark(s, rolls.chat_key(CHAT), user_id)
+        with SessionLocal() as s:
+            found = rolls.others(s, rolls.chat_key(CHAT), GHOST)
+            self.assertEqual([u.telegram_id for u in found], [VIKA, ANYA, BORYA])
 
     async def test_roll_needs_own_fresh_pass(self) -> None:
         await self.enter_from_chat(ANYA)
@@ -286,7 +295,7 @@ class ContactsTest(unittest.IsolatedAsyncioTestCase):
             s.flush()
             self.assertEqual(rolls.others(s, rolls.chat_key(-777), BORYA), [])
             rolls.purge_old(s)
-            self.assertEqual(s.query(RollMark).count(), 0)
+            self.assertEqual(s.query(RollMark).all(), [])
 
     async def test_group_hears_only_the_roll(self) -> None:
         group = Chat(id=CHAT, type="supergroup")

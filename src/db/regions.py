@@ -12,6 +12,7 @@ OWNER_COLUMN = {
     "visibility_settings": "user_id",
     "friend_links": "owner_id",
     "trips": "user_id",
+    "ru_stays": "user_id",
     "roll_marks": "user_id",
 }
 
@@ -20,3 +21,6 @@ ANON_OWNER_COLUMN = {"analytics_events": "user_id_anon"}
 
 # Справочники без данных людей: одинаковы в обеих базах.
 SHARED = ("countries", "cities")
+
+# Кто в какой базе. Заполнена только в основной (src/db/split.py).
+MAIN_ONLY = ("region_people",)

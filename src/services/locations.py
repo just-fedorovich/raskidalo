@@ -4,6 +4,7 @@ from sqlalchemy.orm import Session
 
 from src.db.models import City, Location
 from src.services.clock import utcnow
+from src.services.residence import note_city
 
 # Друзьям сообщаем не сразу: за это время можно исправить город или скрыться.
 ANNOUNCE_DELAY = timedelta(minutes=5)
@@ -16,7 +17,10 @@ def set_location(session: Session, telegram_id: int, city: City) -> bool:
 
     Единственное место, где меняется город. Новый город ставит в очередь
     уведомление друзьям (Этап 10), отправляет его src/jobs.py.
+    До открытия сессии вызови residence.prepare_move: город может перенести
+    человека в другую базу.
     """
+    note_city(session, telegram_id, city.country_code)
     location = session.get(Location, telegram_id)
     moved = location is not None and location.city_id != city.id
     if location is None:

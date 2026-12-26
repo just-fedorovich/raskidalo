@@ -16,6 +16,10 @@ from sqlalchemy.orm import Mapped, mapped_column
 
 from src.db.base import Base
 
+# После разделения номера случайные и длинные (src/db/split.py), в PostgreSQL
+# им нужен BIGINT. В SQLite INTEGER и так вмещает 64 бита.
+RowId = BigInteger().with_variant(Integer, "sqlite")
+
 
 class User(Base):
     __tablename__ = "users"
@@ -108,9 +112,31 @@ class RollMark(Base):
     created_at_utc: Mapped[datetime] = mapped_column(DateTime)
 
 
+class RuStay(Base):
+    """Отрезок, когда человек был в РФ, без города (ADR-26). Не дольше года."""
+
+    __tablename__ = "ru_stays"
+    user_id: Mapped[int] = mapped_column(
+        ForeignKey("users.telegram_id"), primary_key=True
+    )
+    started_on: Mapped[date] = mapped_column(Date, primary_key=True)
+    ended_on: Mapped[date | None] = mapped_column(Date)
+
+
+class RegionPerson(Base):
+    """Кто хранится в базе РФ (ADR-23). Пусто, пока базу не разделили.
+
+    Вместо telegram_id хеш, других сведений о человеке в основной базе нет.
+    """
+
+    __tablename__ = "region_people"
+    person_hash: Mapped[str] = mapped_column(String(64), primary_key=True)
+    region: Mapped[str] = mapped_column(String(8))
+
+
 class AnalyticsEvent(Base):
     __tablename__ = "analytics_events"
-    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    id: Mapped[int] = mapped_column(RowId, primary_key=True, autoincrement=True)
     event_type: Mapped[str] = mapped_column(String(32))
     user_id_anon: Mapped[str] = mapped_column(String(64))
     payload_json: Mapped[dict | None] = mapped_column(JSON)
@@ -121,7 +147,7 @@ class Trip(Base):
     """Будущая или идущая поездка (Этап 12). Прошедшие удаляются."""
 
     __tablename__ = "trips"
-    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    id: Mapped[int] = mapped_column(RowId, primary_key=True, autoincrement=True)
     user_id: Mapped[int] = mapped_column(
         ForeignKey("users.telegram_id"), index=True
     )

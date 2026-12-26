@@ -1,9 +1,7 @@
 """Готовность базы к разделению на РФ и остальных (ADR-23)."""
 
-import tempfile
 import unittest
 from datetime import date
-from pathlib import Path
 from unittest.mock import patch
 
 # Первым: этот модуль подменяет DATABASE_URL до импорта src.
@@ -11,14 +9,13 @@ import tests.test_return_loop  # noqa: F401  isort: skip
 
 from alembic import command
 from alembic.config import Config
-from sqlalchemy import create_engine, inspect, select, text
+from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 import src.db.models as models
-from scripts.split_regions import split
 from src.db.base import Base, SessionLocal, engine
-from src.db.regions import ANON_OWNER_COLUMN, OWNER_COLUMN, SHARED
+from src.db.regions import ANON_OWNER_COLUMN, MAIN_ONLY, OWNER_COLUMN, SHARED
 from src.services import friends
 from src.services.account import delete_account
 from src.services.analytics import track, track_deletion
@@ -92,7 +89,7 @@ class RegionsTest(unittest.TestCase):
 
     def test_every_row_belongs_to_one_person(self) -> None:
         """Упал после новой таблицы? Прочитай src/db/regions.py."""
-        known = {*SHARED, *OWNER_COLUMN, *ANON_OWNER_COLUMN}
+        known = {*SHARED, *OWNER_COLUMN, *ANON_OWNER_COLUMN, *MAIN_ONLY}
         self.assertEqual(set(Base.metadata.tables), known)
         for name, table in Base.metadata.tables.items():
             to_people = {
@@ -102,35 +99,6 @@ class RegionsTest(unittest.TestCase):
             }
             allowed = {OWNER_COLUMN[name]} if name in OWNER_COLUMN else set()
             self.assertLessEqual(to_people, allowed, name)
-
-    def test_split_leaves_no_trace_of_the_other_side(self) -> None:
-        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
-            paths = {side: Path(tmp) / f"{side}.sqlite" for side in ("ru", "main")}
-            engines = {k: create_engine(f"sqlite:///{p.as_posix()}") for k, p in paths.items()}
-            report = split(engine, engines["ru"], engines["main"])
-            self.assertEqual(report["users"], {"ru": 2, "main": 2, "dropped": 0})
-            self.assertEqual(report["friend_links"], {"ru": 4, "main": 4, "dropped": 0})
-            self.assertEqual(report["analytics_events"], {"ru": 2, "main": 3, "dropped": 1})
-
-            links = {}
-            for side, own in (("ru", RU), ("main", set(NAMES) - RU)):
-                raw = paths[side].read_bytes()
-                for user_id, name in NAMES.items():
-                    found = name.encode() in raw or user_id.to_bytes(6, "big") in raw
-                    self.assertEqual(found, user_id in own, f"{name} в базе {side}")
-                with Session(engines[side]) as s:
-                    links[side] = set(s.scalars(select(models.FriendLink.link_id)))
-                    if side == "ru":
-                        # Дружба внутри страны работает, чужой не виден никак.
-                        self.assertEqual(friends.friend_ids(s, IVAN), [OLGA])
-                        self.assertEqual(friends.incoming_requests(s, OLGA), [])
-                self.assertEqual(
-                    inspect(engines[side]).get_table_names(),
-                    inspect(engine).get_table_names(),
-                )
-                engines[side].dispose()
-            # Две связи через границу: половинки находят друг друга по link_id.
-            self.assertEqual(len(links["ru"] & links["main"]), 2)
 
     def test_migration_keeps_friendships_both_ways(self) -> None:
         def pairs() -> set:

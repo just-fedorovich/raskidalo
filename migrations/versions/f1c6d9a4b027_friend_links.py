@@ -75,9 +75,27 @@ def upgrade() -> None:
     if rows:
         op.bulk_insert(links, rows)
     op.drop_table("friendships")
+    # Для разделения базы; до него обе таблицы пустые.
+    op.create_table(
+        "ru_stays",
+        sa.Column(
+            "user_id", sa.BigInteger(), sa.ForeignKey("users.telegram_id"), primary_key=True
+        ),
+        sa.Column("started_on", sa.Date(), primary_key=True),
+        sa.Column("ended_on", sa.Date()),
+    )
+    op.create_table(
+        "region_people",
+        sa.Column("person_hash", sa.String(64), primary_key=True),
+        sa.Column("region", sa.String(8), nullable=False),
+    )
 
 
 def downgrade() -> None:
+    if op.get_bind().scalar(sa.text("SELECT count(*) FROM region_people")):
+        raise RuntimeError("База разделена: сначала соедини её, SPLIT_REGIONS=undo")
+    op.drop_table("region_people")
+    op.drop_table("ru_stays")
     friendships = _friendships()
     links = _all_rows("friend_links")
     received = {row["link_id"]: row["owner_id"] for row in links if row["direction"] == "in"}
