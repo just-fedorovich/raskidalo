@@ -18,11 +18,13 @@
   };
 
   class PinMap {
-    /* pins: {lat, lon, text, label, aria, me, loose}. loose — булавка лежит на боку:
-       друг показывает только страну. */
-    constructor(box, pins, {onPick, picked = -1, still = false, near = 8, top = 0} = {}) {
+    /* pins: {lat, lon, text, label, aria, me, loose, face}. loose — булавка лежит на боку:
+       друг показывает только страну. face — лицо вместо буквы (первый вход). */
+    constructor(box, pins, {onPick, picked = -1, still = false, near = 8, top = 0, size = 44} = {}) {
       this.box = box;
       this.near = near; // во сколько раз можно приблизить к «вся карта по ширине»
+      this.size = size; // головка вместе с полем вокруг неё
+      box.style.setProperty('--pin', `${size}px`);
       this.top = top; // сколько места сверху занято подписью поверх карты
       this.picked = picked;
       box.classList.add('map');
@@ -43,6 +45,7 @@
         head.setAttribute('aria-label', pin.aria || pin.label);
         const dot = document.createElement('i');
         dot.textContent = pin.text;
+        if (pin.face) { head.classList.add('face'); dot.replaceChildren(pin.face); }
         head.append(dot);
         head.addEventListener('click', () => { if (!this.moved && onPick) onPick(i); });
         const label = document.createElement('span');
@@ -108,14 +111,14 @@
         const lean = ((i * 47) % 5 - 2) * 7;
         return p.loose
           ? {tx, ty, x: tx, y: ty}
-          : {tx, ty, x: tx + lean, y: ty - 44};
+          : {tx, ty, x: tx + lean, y: ty - this.size};
       });
       this.spread(heads);
       this.pins.forEach((p, i) => {
         const q = heads[i];
         p.head.style.transform = `translate(${q.x}px,${q.y}px)`;
         p.line.setAttribute('d', p.loose
-          ? `M${q.x} ${q.y}L${q.x + 44} ${q.y - 12}`
+          ? `M${q.x} ${q.y}L${q.x + this.size} ${q.y - 12}`
           : `M${q.tx} ${q.ty}L${q.x} ${q.y}`);
       });
       this.labels(heads);
@@ -123,7 +126,7 @@
 
     /* Расталкиваем головки. Лежачая булавка занимает место вместе с иглой. */
     spread(heads) {
-      const GAP = 46;
+      const GAP = this.size + 2, edge = this.size / 2 + 4;
       for (let step = 0; step < 80; step++) {
         let calm = true;
         for (let i = 0; i < heads.length; i++) for (let j = i + 1; j < heads.length; j++) {
@@ -140,8 +143,8 @@
         // Город на экране — значит, и головка на экране, даже у самого края.
         for (const q of heads) {
           if (q.tx < 0 || q.tx > this.w || q.ty < 0 || q.ty > this.h - 28) continue;
-          q.x = clamp(q.x, 26, this.w - 26);
-          q.y = clamp(q.y, 26, this.h - 54);
+          q.x = clamp(q.x, edge, this.w - edge);
+          q.y = clamp(q.y, edge, this.h - edge - 28);
         }
         if (calm) break;
       }
@@ -150,16 +153,17 @@
     /* Подпись ставим туда, где она никому не мешает, иначе прячем: город виден
        и в карточке внизу. Выбранная булавка подписывается первой. */
     labels(heads) {
-      const taken = heads.map((q) => [q.x - 19, q.y - 19, q.x + 19, q.y + 19]);
+      const half = this.size / 2 - 3;
+      const taken = heads.map((q) => [q.x - half, q.y - half, q.x + half, q.y + half]);
       const free = (r) => r[0] > 2 && r[1] > 2 && r[2] < this.w - 2 && r[3] < this.h - 30 &&
         taken.every((t) => r[2] < t[0] || r[0] > t[2] || r[3] < t[1] || r[1] > t[3]);
       const order = this.pins.map((p, i) => i).sort((a, b) =>
         (b === this.picked) - (a === this.picked) || !!this.pins[b].me - !!this.pins[a].me);
       for (const i of order) {
         const p = this.pins[i], q = heads[i];
-        const r = i === this.picked ? 29 : 23;
+        const r = this.size / 2 + (i === this.picked ? 7 : 1);
         // Головка ушла за край или под карточку: подпись без неё только путает.
-        const seen = q.x > -19 && q.x < this.w + 19 && q.y > -19 && q.y < this.h - 28;
+        const seen = q.x > -half && q.x < this.w + half && q.y > -half && q.y < this.h - 28;
         const spot = seen && [
           [q.x + r, q.y - p.lh / 2], [q.x - r - p.lw, q.y - p.lh / 2],
           [q.x - p.lw / 2, q.y - r - p.lh], [q.x - p.lw / 2, q.y + r],

@@ -104,8 +104,16 @@
   const stack = [];
   const nativeBack = can('6.1');
 
-  const show = (nodes, extra = '') => {
+  const paint = (page, foot) => {
+    document.documentElement.style.setProperty('--page', page);
+    if (!can('6.1')) return;
+    tg.setHeaderColor(page);
+    tg.setBackgroundColor(page);
+    if (can('7.10')) tg.setBottomBarColor(foot);
+  };
+  const show = (nodes, extra = '', page = '#E4261C', foot = '#FFFFFF') => {
     if (map) { map.destroy(); map = null; }
+    paint(page, foot);
     root.className = `screen ${nativeBack ? 'no-back' : ''} ${extra}`;
     root.replaceChildren(...nodes);
     if (nativeBack) tg.BackButton[stack.length > 1 ? 'show' : 'hide']();
@@ -128,10 +136,11 @@
     const url = `https://t.me/${encodeURIComponent(person.username)}`;
     if (tg) tg.openTelegramLink(url); else window.open(url);
   };
-  const invite = act(async () => {
+  const shareLink = async () => {
     const {share} = await api('POST', 'invite');
     tg.openTelegramLink(share);
-  });
+  };
+  const invite = act(shareLink);
   const personCard = (p) => el('button', {class: 'person', 'aria-label': `Написать: ${p.name}`, onclick: () => write(p)},
     el('b', {}, p.name, p.username && icon(TALK, 20)),
     el('span', {}, p.ago ? `обновлено ${p.ago}` : 'город скрыт'));
@@ -176,6 +185,7 @@
         const pin = home.pins.find((p) => p.people.some((x) => x.name === request.name && x.username === request.username));
         picked = pin ? keyOf(pin) : null;
         toast(`Теперь вы друзья: ${request.name}`);
+        if (firstFriend()) return;
       }
       draw();
     });
@@ -318,6 +328,146 @@
       el('h2', {}, 'Кого ещё раскидало?'),
       el('p', {class: 'note'}, 'Скинь ссылку в чат, где сидят свои. Кто откроет её и нажмёт Start, попросится к тебе на карту.'),
       btn('Отправить ссылку', 'red', invite), form)]);
+  };
+
+  // --- Первый вход (Этап 16) ---
+
+  const {pin, ghost, head, scene, confetti, COLORS} = window.Faces;
+
+  /* Метка «ждёт первого друга» лежит в самом телефоне: серверу она не нужна. */
+  const WAIT = `waiting:${(tg && tg.initDataUnsafe && tg.initDataUnsafe.user || {}).id || 0}`;
+  const waiting = (value) => {
+    try {
+      if (value === undefined) return localStorage.getItem(WAIT) === '1';
+      if (value) localStorage.setItem(WAIT, '1'); else localStorage.removeItem(WAIT);
+    } catch (error) { /* хранилище закрыто: обойдёмся без праздника */ }
+    return false;
+  };
+
+  const hero = (step, title, ...rest) => el('header', {class: 'hero'},
+    stack.length > 1 && backButton(),
+    step > 0 && el('div', {class: 'dots', role: 'img', 'aria-label': `Шаг ${step} из 3`},
+      [1, 2, 3].map((i) => el('i', {class: i === step ? 'now' : i < step ? 'done' : ''}))),
+    el('h1', {}, title), rest);
+  const stage = (...parts) => el('div', {class: 'stage'}, scene(390, 380, ...parts));
+
+  const helloScreen = () => {
+    const look = home.friends > 0 || home.requests.length > 0;
+    const foot = el('div', {class: 'foot'},
+      btn('Воткнуть свою булавку', '', () => go(firstCityScreen)),
+      look && btn('Сначала посмотреть карту', 'plain small', goHome));
+    if (home.asked) {
+      show([hero(0, ['Тебя уже', el('br'), 'ждут на карте'],
+        el('p', {}, 'Заявка в друзья ушла. Её подтвердят, и вы увидите города друг друга.')),
+      stage(pin(130, 370, 70, 'pink', {lean: -14, look: [1, -.1], mood: 'big'}),
+        pin(268, 370, 70, 'yellow', {lean: 14, look: [-1, -.1], mood: 'big', delay: 1.6})), foot], 'onb', COLORS.sky, COLORS.sky);
+      return;
+    }
+    show([el('div', {class: 'on-red'}, hero(0, ['Всех раскидало.', el('br'), 'Кто теперь где?'],
+      el('p', {}, 'Покажу, в каких городах сейчас твои друзья.'))),
+    stage(pin(62, 225, 34, 'sky', {lean: -14, look: [1, .2], needle: 'dark'}),
+      pin(330, 185, 40, 'pink', {lean: 16, look: [-1, .2], needle: 'dark', delay: 1}),
+      pin(312, 365, 30, 'sky', {lean: -10, look: [-1, -.6], needle: 'dark', delay: 2}),
+      pin(76, 375, 26, 'pink', {lean: 8, look: [1, -.8], needle: 'dark', delay: .5}),
+      pin(188, 372, 78, 'yellow', {lean: 16, look: [1, -.8], delay: 1.6})), foot], 'onb', COLORS.red, COLORS.red);
+  };
+
+  const firstCityScreen = () => {
+    const {input, list, field} = cityPicker('Только город. Улицу не спрашиваю.', (city, event) => act(async () => {
+      home = await api('POST', 'city', {city_id: city.id});
+      picked = null;
+      buzz('success');
+      stack.length = 0;
+      go(landedScreen);
+    })(event));
+    show([hero(1, ['Где ты', el('br'), 'сейчас?'], field), el('div', {class: 'found'}, list),
+      stage(pin(196, 376, 104, 'red', {lean: 24, look: [-.5, -1], length: 2.3}))], 'onb', COLORS.yellow, COLORS.yellow);
+    input.addEventListener('focus', () => window.scrollTo(0, 0));
+  };
+
+  const party = (pins, options, ...sheet) => {
+    const box = el('div', {role: 'img', 'aria-label': 'Карта с булавками'});
+    show([el('div', {class: 'party'}, box), el('section', {class: 'sheet'}, sheet)], 'onb');
+    map = new PinMap(box, pins, {still: true, ...options});
+    box.querySelector('.needles').before(confetti()); // за булавками, чтобы не закрывать лица
+    box.querySelectorAll('.pin').forEach((n) => { n.tabIndex = -1; });
+  };
+
+  const landedScreen = () => {
+    const tabs = el('div', {class: 'tabs'});
+    const fill = () => tabs.replaceChildren(...[['city', 'Город'], ['country', 'Страну'], ['none', 'Ничего']].map(([value, text]) =>
+      el('button', {'aria-pressed': String(home.settings.see === value), onclick: act(async () => {
+        Object.assign(home.settings, await api('POST', 'settings', {see: value}));
+        buzz();
+        fill();
+      })}, text)));
+    fill();
+    const next = () => {
+      if (home.requests.length) goHome();
+      else if (home.friends) go(friendsScreen);
+      else go(inviteScreen);
+    };
+    party([{...home.city, me: true, label: home.city.name, face: head('yellow', [.3, 1])}], {size: 104, near: 10, top: 70},
+      home.friends || home.requests.length ? null : el('div', {class: 'dots', role: 'img', 'aria-label': 'Шаг 2 из 3'},
+        el('i', {class: 'done'}), el('i', {class: 'now'}), el('i')),
+      el('h1', {}, `${home.city.name}, есть!`),
+      el('p', {class: 'note'}, 'Что показывать друзьям?'), tabs,
+      el('p', {class: 'muted'}, 'Видят только взаимные друзья. Поменять можно в любой момент.'),
+      btn('Дальше', 'red', next));
+  };
+
+  const inviteScreen = (sent = false) => {
+    const done = () => { waiting(true); goHome(); };
+    const send = act(async () => {
+      await shareLink();
+      stack[stack.length - 1] = [inviteScreen, true];
+      waiting(true);
+      draw();
+    });
+    const [title, text] = sent
+      ? [['Теперь ждём', el('br'), 'своих'], 'Друг нажмёт Start, и бот пришлёт тебе заявку. Подтвердишь, и друг появится на карте.']
+      : home.asked
+        ? [['Пока ждём', el('br'), 'ответа'], 'Заявка в друзья уже ушла. А пока скинь ссылку ещё двум-трём своим.']
+        : [['В одиночку', el('br'), 'тут пусто'], 'Скинь ссылку двум-трём своим. Они нажмут Start, ты подтвердишь.'];
+    show([hero(3, title, el('p', {}, text)),
+      stage(pin(192, 370, 66, 'yellow', {lean: 8, look: [-1, .1], mood: sent || home.asked ? 'smile' : 'sad'}),
+        ghost(66, 335, 34, -8), ghost(330, 325, 34, 8), ghost(288, 175, 26, 6)),
+      el('div', {class: 'foot'},
+        sent ? btn('Открыть карту', '', done) : btn('Отправить ссылку', '', send),
+        sent ? btn('Отправить ещё', 'plain small', send) : btn('Другие способы', 'plain small', () => go(friendScreen)),
+        !sent && btn('Потом', 'plain small', done))], 'onb', COLORS.pink, COLORS.pink);
+  };
+
+  const friendsScreen = () => {
+    waiting(false);
+    const colors = ['pink', 'sky', 'yellow'];
+    const spots = places();
+    const cities = spots.filter((p) => p.id).length;
+    // Больше шести лиц на экран не помещается: остальные ждут на самой карте.
+    const pins = [...spots].sort((a, b) => b.me - a.me).slice(0, 6).map((p, i) => {
+      const [one] = p.people;
+      const who = p.me ? (one ? `ты и ещё ${p.people.length}` : 'ты') : p.people.length > 1 ? count(p.people.length, 'свой', 'своих', 'своих') : one.name;
+      return {...p, loose: false, label: `${who}, ${p.name || p.country}`, face: head(p.me ? 'yellow' : colors[i % 2], [i % 2 ? -.8 : .8, .3])};
+    });
+    party(pins, {size: 62, near: 9, top: 40},
+      el('h1', {}, 'Вот теперь', el('br'), 'не пусто'),
+      el('p', {class: 'note'}, `${count(home.friends, 'свой', 'своих', 'своих')}, ${count(cities, 'город', 'города', 'городов')}. Соберёшься в поездку, подскажу, с кем пересечься.`),
+      btn('Открыть карту', 'red', goHome));
+  };
+
+  const firstFriend = () => {
+    if (!home.friends || !home.city || !waiting()) return false;
+    stack.length = 0;
+    go(friendsScreen);
+    return true;
+  };
+  const begin = () => {
+    if (!home.city) { stack.length = 0; go(helloScreen); } else if (!firstFriend()) goHome();
+  };
+  // Вернулись в открытую карту: город могли указать и в чате.
+  const resume = () => {
+    const [screen] = stack[0];
+    if (screen === helloScreen ? home.city : screen === homeScreen) begin();
   };
 
   // --- Поездки ---
@@ -479,7 +629,7 @@
   const load = async () => {
     try {
       home = await api('GET', 'home?open=1');
-      goHome();
+      begin();
     } catch (error) {
       if (!(error instanceof Failure)) throw error;
       if (error.code === 'start') stop('Сначала нажми Start', 'Закрой карту и нажми Start в чате с ботом. Потом возвращайся.', 'Закрыть', () => tg.close());
@@ -493,18 +643,15 @@
     tg.expand();
     if (can('6.1')) {
       tg.BackButton.onClick(back);
-      tg.setHeaderColor('#E4261C');
-      tg.setBackgroundColor('#E4261C');
     }
     if (can('7.7')) tg.disableVerticalSwipes(); // иначе карта закрывается, когда её тянут вниз
-    if (can('7.10')) tg.setBottomBarColor('#FFFFFF');
   }
   // Вернулся в карту спустя время: на главной освежаем данные.
   let left = Date.now();
   document.addEventListener('visibilitychange', async () => {
     if (document.hidden) { left = Date.now(); return; }
     if (!home || stack.length !== 1 || Date.now() - left < 60000) return;
-    try { home = await api('GET', 'home'); if (stack.length === 1) draw(); } catch (error) { /* останется прежняя карта */ }
+    try { home = await api('GET', 'home'); if (stack.length === 1) resume(); } catch (error) { /* останется прежняя карта */ }
   });
   load();
 })();

@@ -77,7 +77,7 @@ trips_with_friends = 0
 for event_type, anon, payload, created_at in events:
     payload = payload or {}
     recent = created_at >= since
-    if event_type in ("friend_lookup", "city_lookup"):
+    if event_type in ("friend_lookup", "city_lookup", "friends_viewed"):
         if payload.get("found", 0) > 0:
             searched.add(anon)
     elif event_type == "location_updated":
@@ -119,7 +119,7 @@ print("Воронка (люди, % от предыдущего шага)")
 row("/start", len(users))
 row("указали город", len(with_city), len(users))
 row("есть взаимный друг", len(with_friend), len(with_city))
-row("нашли друга поиском", len(with_search), len(with_friend))
+row("увидели, где друг", len(with_search), len(with_friend))
 print("\nКружок (без автора, % от всех в кружке)")
 if author_id is None:
     print(f"  @{AUTHOR_USERNAME} в базе не найден: автор посчитан вместе со всеми")

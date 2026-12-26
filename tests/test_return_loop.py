@@ -67,9 +67,10 @@ class FakeTelegram(BaseSession):
 
     def texts(self, chat_id: int) -> list[str]:
         return [
-            m.text
+            text
             for m in self.calls
-            if getattr(m, "text", None) and getattr(m, "chat_id", None) == chat_id
+            if getattr(m, "chat_id", None) == chat_id
+            and (text := getattr(m, "text", None) or getattr(m, "caption", None))
         ]
 
 
@@ -193,7 +194,9 @@ class ReturnLoopTest(unittest.IsolatedAsyncioTestCase):
         self.live_in(BORYA, HAIFA)
         self.live_in(VIKA, HAIFA)
         await self.tap(ANYA, f"pick_city:{HAIFA}")
-        self.assertNotIn("свои", "\n".join(self.tg.texts(ANYA)))
+        shown = "\n".join(self.tg.texts(ANYA))
+        for secret in ("уже есть свои", "Боря", "Вика"):
+            self.assertNotIn(secret, shown)
         await self.pass_delay()
         self.assertEqual(self.tg.calls, [])
 

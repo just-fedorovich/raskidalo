@@ -2,12 +2,14 @@
 
 import sentry_sdk
 from aiogram import Bot, Dispatcher
+from aiogram.types import BotCommand, BotCommandScopeAllPrivateChats
 
 from src.config.settings import BOT_TOKEN, ENV, SENTRY_DSN
 from src.db.split import start_regions
 from src.handlers.account import router as account_router
 from src.handlers.friends import router as friends_router
 from src.handlers.invites import router as invites_router
+from src.handlers.menu import router as menu_router
 from src.handlers.nearby import router as nearby_router
 from src.handlers.viewing import router as viewing_router
 from src.jobs import run_jobs
@@ -37,6 +39,20 @@ if SENTRY_DSN:
     )
 
 
+async def set_commands(bot: Bot) -> None:
+    """Список команд у поля ввода. Его сбой не должен мешать запуску."""
+    try:
+        await bot.set_my_commands(
+            [
+                BotCommand(command="menu", description="Открыть меню"),
+                BotCommand(command="help", description="Как это работает"),
+            ],
+            scope=BotCommandScopeAllPrivateChats(),
+        )
+    except Exception as error:
+        sentry_sdk.capture_exception(error)
+
+
 async def main() -> None:
     start_regions()
     bot = Bot(BOT_TOKEN)
@@ -46,6 +62,9 @@ async def main() -> None:
     # Первым: в группах работает только перекличка.
     dp.include_router(group_router)
     dp.include_router(start_router)
+    # До диалогов: команды работают и тогда, когда бот ждёт город или имя.
+    dp.include_router(menu_router)
+    dp.include_router(account_router)
     dp.include_router(location_router)
     dp.include_router(friends_router)
     dp.include_router(invites_router)
@@ -53,11 +72,11 @@ async def main() -> None:
     dp.include_router(viewing_router)
     dp.include_router(nearby_router)
     dp.include_router(settings_router)
-    dp.include_router(account_router)
     # Последним: он разбирает любой текст, который не забрали остальные.
     dp.include_router(trips_router)
+    await set_commands(bot)
     jobs = asyncio.create_task(run_jobs(bot))
-    webapp = await start_webapp(bot)
+    webapp = await start_webapp(bot, dp.storage)
     try:
         await dp.start_polling(bot)
     finally:

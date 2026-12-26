@@ -10,6 +10,7 @@ from urllib.parse import quote
 
 from aiogram import Bot
 from aiogram.exceptions import TelegramAPIError
+from aiogram.fsm.storage.base import BaseStorage
 from aiogram.types import InlineQueryResultCachedPhoto
 from aiogram.utils.deep_linking import create_start_link
 from aiohttp import web
@@ -19,6 +20,8 @@ from src.db.base import SessionLocal
 from src.db.models import City, Location, Trip, User
 from src.handlers.friends import RESULT_LINES, accept_and_tell, request_people
 from src.handlers.invites import INVITE_TEXT
+from src.handlers.location import forget_city_question
+from src.handlers.menu import next_step
 from src.handlers.trips import PROBLEMS, TELL_REFUSALS, clean_ticket, take_announcement
 from src.jobs import notify
 from src.services.analytics import track
@@ -36,11 +39,12 @@ from src.services.friends import (
     find_user_by_username,
     incoming_requests,
     list_friends,
+    outgoing_count,
 )
 from src.services.invites import get_or_create_token
 from src.services.locations import confirm_location, set_location
 from src.services.residence import prepare_move
-from src.services.settings import get_settings
+from src.services.settings import SEE, get_see, get_settings, set_see
 from src.services.trip_parse import MAX_AHEAD_DAYS, check_dates, format_dates
 from src.services.trips import (
     MAX_TRIPS,
@@ -58,8 +62,8 @@ from src.services.viewing import view_user
 
 routes = web.RouteTableDef()
 BOT = web.AppKey("bot", Bot)
+STORAGE = web.AppKey("storage", BaseStorage)
 
-GRANULARITY = {"city": "country_city", "country": "country_only", "none": "nothing"}
 SWITCHES = ("invisible_mode", "notify_nearby", "ask_city", "findable")
 
 
@@ -150,9 +154,8 @@ def _pins(session: Session, friends: list[User]) -> tuple[list[dict], int]:
 
 def _settings(session: Session, user_id: int) -> dict:
     settings = get_settings(session, user_id)
-    see = {v: k for k, v in GRANULARITY.items()}.get(settings.granularity, "city")
     return {
-        "see": "none" if settings.level == "none" else see,
+        "see": get_see(settings),
         **{field: getattr(settings, field) for field in SWITCHES},
     }
 
@@ -177,6 +180,7 @@ def _home(session: Session, user_id: int) -> dict:
         "pins": pins,
         "friends": len(friends),
         "hidden": hidden,
+        "asked": outgoing_count(session, user_id) > 0,
         "requests": [
             {"id": u.telegram_id, **_person(u)} for u in incoming_requests(session, user_id)
         ],
@@ -225,9 +229,18 @@ async def change_city(request: web.Request) -> web.Response:
         country_code = city.country_code
     prepare_move(me.id, country_code)
     with SessionLocal.begin() as session:
-        moved = set_location(session, me.id, session.get(City, city_id))
+        is_first = session.get(Location, me.id) is None
+        city = session.get(City, city_id)
+        moved = set_location(session, me.id, city)
         update_name(session, me.id, me.first_name, me.username)
         track(session, "location_updated", me.id, {"moved": moved, "via": "webapp"})
+        label = city_label(session, city)
+        session.flush()
+        step, kb = next_step(session, me.id)
+    bot = request.app[BOT]
+    await forget_city_question(request.app[STORAGE], bot.id, me.id)
+    if is_first:  # в чате ещё висит вопрос о городе: закрываем его и даём меню
+        await notify(bot, me.id, f"Есть, ты на карте: {label}.\n\n{step}", kb)
     return _home_response(me.id)
 
 
@@ -253,9 +266,8 @@ async def change_settings(request: web.Request) -> web.Response:
     ((field, value),) = body.items()
     with SessionLocal.begin() as session:
         settings = get_settings(session, user_id)
-        if field == "see" and isinstance(value, str) and value in GRANULARITY:
-            settings.level = "friends"
-            settings.granularity = GRANULARITY[value]
+        if field == "see" and isinstance(value, str) and value in SEE:
+            set_see(settings, value)
             field = "granularity"
         elif field in SWITCHES and isinstance(value, bool):
             setattr(settings, field, value)

@@ -289,6 +289,11 @@ def incoming_requests(session: Session, user_id: int) -> list[User]:
     return _people(session, _other_ids(session, user_id, "pending", "in"))
 
 
+def outgoing_count(session: Session, user_id: int) -> int:
+    """Сколько заявок user_id ждут ответа."""
+    return len(_other_ids(session, user_id, "pending", "out"))
+
+
 def list_friends(session: Session, user_id: int) -> list[User]:
     """Все взаимные друзья user_id."""
     return _people(session, _other_ids(session, user_id, "mutual"))
