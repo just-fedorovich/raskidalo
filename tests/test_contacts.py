@@ -1,7 +1,7 @@
 """Друзья из Telegram и перекличка (Этап 14): через диспетчер, без сети."""
 
 import unittest
-from datetime import timedelta
+from datetime import datetime, timedelta
 from unittest.mock import patch
 
 # Первым: этот модуль подменяет DATABASE_URL до импорта src.
@@ -231,10 +231,13 @@ class ContactsTest(unittest.IsolatedAsyncioTestCase):
             s.flush()
             add_link(s, BORYA, ANYA)
             add_link(s, VIKA, ANYA)
+            s.flush()
+            s.query(FriendLink).update({"created_at_utc": utcnow() - timedelta(minutes=1)})
         await self.tap(ANYA, "my_friends")
         accept_all = next(b for b in self.buttons(ANYA) if b.startswith("fr_all:"))
-        with SessionLocal.begin() as s:
-            add_link(s, 4, ANYA)
+        shown = datetime(1970, 1, 1) + timedelta(microseconds=int(accept_all.split(":")[1]))
+        with SessionLocal.begin() as s, patch("src.services.friends.utcnow", return_value=shown):
+            add_link(s, 4, ANYA)  # та же метка времени, что у показанного списка
         await self.tap(ANYA, accept_all)
         self.assertEqual(self.link(ANYA, BORYA).status, "mutual")
         self.assertEqual(self.link(ANYA, VIKA).status, "mutual")

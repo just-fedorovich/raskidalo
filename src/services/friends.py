@@ -217,10 +217,14 @@ def block_requests(session: Session, user_id: int, from_id: int) -> bool:
 
 
 def incoming_before(session: Session, user_id: int, moment: datetime) -> list[int]:
-    """От кого ждут ответа заявки, пришедшие не позже moment."""
+    """От кого ждут ответа заявки, пришедшие раньше moment.
+
+    Строго раньше: часы могут стоять несколько миллисекунд, и заявка, пришедшая
+    сразу после показа списка, получит ту же метку. Её принимать нельзя.
+    """
     mine = aliased(FriendLink)
     shown = select(mine.link_id).where(
-        mine.owner_id == user_id, mine.created_at_utc <= moment
+        mine.owner_id == user_id, mine.created_at_utc < moment
     )
     theirs = aliased(FriendLink)
     return list(
