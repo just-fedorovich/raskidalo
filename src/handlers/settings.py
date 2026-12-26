@@ -33,7 +33,7 @@ def _menu(settings) -> tuple[str, InlineKeyboardMarkup]:
         f"👀 Кто видит мою локацию: {level}\n"
         f"🗺 Что именно видно: {gran}\n"
         f"🕶 Режим невидимки: {invisible}\n"
-        f"🔔 Сообщать, когда друг приехал в мой город: {nearby}\n"
+        f"🔔 Сообщать, когда мы с другом окажемся в одном городе: {nearby}\n"
         f"🗓 Раз в месяц спрашивать, там ли я ещё: {ask}\n\n"
         "Нажми на пункт, чтобы переключить."
     )
@@ -56,7 +56,7 @@ def _menu(settings) -> tuple[str, InlineKeyboardMarkup]:
             ],
             [
                 InlineKeyboardButton(
-                    text=f"🔔 Друг в моём городе: {nearby}", callback_data="st_nearby"
+                    text=f"🔔 Друг в том же городе: {nearby}", callback_data="st_nearby"
                 )
             ],
             [

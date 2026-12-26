@@ -1,5 +1,6 @@
-﻿import difflib
+import difflib
 import math
+from pathlib import Path
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -16,6 +17,23 @@ GEO_MAX_CANDIDATES = 3
 # справочника бота нужно перезапустить (правило Ш.8 Этапа 3).
 _index: dict[str, list[int]] | None = None
 _coords: list[tuple[int, float, float]] | None = None
+
+
+# Население крупных городов (от 100 тыс.) из того же справочника GeoNames:
+# по нему Москва в выдаче стоит раньше тёзок. Ключ — City.id.
+_population: dict[int, int] | None = None
+POPULATION_CSV = Path(__file__).resolve().parent.parent / "data" / "city_population.csv"
+
+
+def population(city_id: int) -> int:
+    """Население города; 0, если меньше 100 тыс. или неизвестно."""
+    global _population
+    if _population is None:
+        rows = POPULATION_CSV.read_text(encoding="utf-8").split()
+        _population = {
+            int(key): int(value) for key, value in (row.split(",") for row in rows)
+        }
+    return _population.get(city_id, 0)
 
 
 def normalize(text: str) -> str:
@@ -83,11 +101,15 @@ def search_cities(session: Session, query: str) -> list[City]:
     if not matched:
         matched = [name for name in index if q in name]
     if not matched:
+        # Похожие идут от самого похожего, их порядок не трогаем.
         matched = difflib.get_close_matches(q, index, n=MAX_RESULTS, cutoff=0.75)
 
+    else:
+        matched.sort(key=len)
+
     city_ids: list[int] = []
-    for name in sorted(matched, key=len):
-        for city_id in index[name]:
+    for name in matched:
+        for city_id in sorted(index[name], key=population, reverse=True):
             if city_id not in city_ids:
                 city_ids.append(city_id)
     cities = [session.get(City, city_id) for city_id in city_ids[:MAX_RESULTS]]
@@ -104,3 +126,82 @@ def nearest_cities(session: Session, latitude: float, longitude: float) -> list[
     scored.sort()
     cities = [session.get(City, city_id) for _, city_id in scored[:GEO_MAX_CANDIDATES]]
     return [city for city in cities if city is not None]
+
+
+# Как города называют в разговоре. Значение — City.id (GeoNames).
+ALIASES = {
+    "питер": 498817, "спб": 498817, "мск": 524901, "екб": 1486209,
+    "тель авив": 293397, "нью йорк": 5128581, "лос анджелес": 5368361,
+    "бали": 1645528, "пхукет": 1151254,
+}
+CLEAR_WINNER = 3  # во сколько раз город должен быть крупнее тёзки
+_loose_index: dict[str, list[int]] | None = None
+
+
+def _get_loose_index(session: Session) -> dict[str, list[int]]:
+    """Тот же индекс, но дефис равен пробелу: «Тель Авив» = «Тель-Авив»."""
+    global _loose_index
+    if _loose_index is None:
+        loose: dict[str, list[int]] = {}
+        for name, ids in _get_index(session).items():
+            loose.setdefault(name.replace("-", " "), []).extend(ids)
+        _loose_index = loose
+    return _loose_index
+
+
+def find_places(
+    session: Session, candidates: list[list[str]], fuzzy: bool = True
+) -> tuple[list[City], Country | None]:
+    """Город или страна из фразы о поездке (Этап 12).
+
+    candidates — варианты из trip_parse.place_candidates. Возвращает города
+    (один, если сомнений нет) либо страну, если назвали её.
+    """
+    index = _get_loose_index(session)
+    countries = {
+        normalize(name).replace("-", " "): country
+        for country in session.scalars(select(Country))
+        for name in (country.name_ru, country.name_en)
+        if name
+    }
+    for forms in candidates:
+        ids: list[int] = []
+        for form in forms:
+            if form in ALIASES and session.get(City, ALIASES[form]) is not None:
+                ids = [ALIASES[form]]
+                break
+            ids += [i for i in index.get(form, []) if i not in ids]
+        if not any(population(i) for i in ids):
+            # «Франкфурт» — это скорее Франкфурт-на-Майне, чем тёзка в США.
+            ids += [
+                i
+                for form in forms
+                if len(form) >= 4
+                for name in index
+                if name.startswith(f"{form} ")
+                for i in index[name]
+                if population(i) and i not in ids
+            ]
+        ids.sort(key=population, reverse=True)
+        country = next((countries[f] for f in forms if f in countries), None)
+        # Сингапур — и город, и страна: крупный город важнее.
+        if country is not None and (not ids or population(ids[0]) == 0):
+            return [], country
+        if ids:
+            if len(ids) > 1 and population(ids[0]) > CLEAR_WINNER * population(ids[1]):
+                ids = ids[:1]
+            found = [session.get(City, i) for i in ids[:MAX_RESULTS]]
+            return [city for city in found if city is not None], None
+    if fuzzy and candidates:
+        return search_cities(session, candidates[0][0]), None
+    return [], None
+
+
+def distance_between(a: City, b: City) -> int:
+    """Расстояние между городами, км."""
+    return round(_distance_km(a.latitude, a.longitude, b.latitude, b.longitude))
+
+
+def biggest_cities(session: Session, country_code: str, limit: int) -> list[City]:
+    cities = session.scalars(select(City).where(City.country_code == country_code))
+    return sorted(cities, key=lambda c: population(c.id), reverse=True)[:limit]

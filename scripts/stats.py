@@ -65,6 +65,7 @@ last_city: dict[str, int] = {}
 city_changes = 0
 city_changers: set[str] = set()
 returns: Counter[str] = Counter()
+trips_with_friends = 0
 
 for event_type, anon, payload, created_at in events:
     payload = payload or {}
@@ -82,6 +83,10 @@ for event_type, anon, payload, created_at in events:
         continue
     elif event_type in ("nearby_notified", "city_check_sent", "location_confirmed"):
         returns[event_type] += 1
+    elif event_type.startswith("trip_"):
+        returns[event_type] += 1
+        if event_type == "trip_created" and payload.get("found", 0) > 0:
+            trips_with_friends += 1
     elif event_type == "invite_created":
         invites_created += 1
     elif event_type == "invite_opened":
@@ -118,3 +123,10 @@ row("город свежее 30 дней (люди)", len(with_city & fresh), le
 row("«друг в твоём городе» отправлено", returns["nearby_notified"])
 row("«ты всё ещё в X?» отправлено", returns["city_check_sent"])
 row("город подтверждён кнопкой", returns["location_confirmed"])
+print("\nПоездки")
+row("создано поездок", returns["trip_created"])
+row("из них сразу нашлись свои", trips_with_friends)
+row("«сказать своим»", returns["trip_announced"])
+row("«давай увидимся»", returns["trip_meet"])
+row("билетов переслать", returns["trip_shared"])
+row("совпадений отправлено", returns["trip_match_notified"])

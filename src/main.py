@@ -14,6 +14,7 @@ from src.middlewares import ThrottleMiddleware
 from src.handlers.location import router as location_router
 from src.handlers.settings import router as settings_router
 from src.handlers.start import router as start_router
+from src.handlers.trips import router as trips_router
 from src.services.scrub import scrub_event
 
 if SENTRY_DSN:
@@ -41,6 +42,8 @@ async def main() -> None:
     dp.include_router(nearby_router)
     dp.include_router(settings_router)
     dp.include_router(account_router)
+    # Последним: он разбирает любой текст, который не забрали остальные.
+    dp.include_router(trips_router)
     jobs = asyncio.create_task(run_jobs(bot))
     try:
         await dp.start_polling(bot)
