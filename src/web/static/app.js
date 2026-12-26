@@ -463,7 +463,7 @@
     show([el('div', {class: 'preview'}, backButton(), el('div', {class: 'seen'}, seen), box), sheet]);
     sheet.scrollTop = offset;
     if (home.city) {
-      map = new PinMap(box, [{...home.city, me: true, loose: s.see === 'country', text: 'ты', label: ''}], {still: true, near: 14});
+      map = new PinMap(box, [{...home.city, me: true, loose: s.see === 'country', text: 'ты', label: ''}], {still: true, near: 14, top: 70});
       if (hidden) box.querySelectorAll('.pin,.needles').forEach((n) => { n.style.display = 'none'; });
       box.querySelectorAll('.pin').forEach((n) => { n.tabIndex = -1; });
       box.querySelectorAll('.label').forEach((n) => n.remove());

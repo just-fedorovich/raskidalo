@@ -20,9 +20,10 @@
   class PinMap {
     /* pins: {lat, lon, text, label, aria, me, loose}. loose — булавка лежит на боку:
        друг показывает только страну. */
-    constructor(box, pins, {onPick, picked = -1, still = false, near = 8} = {}) {
+    constructor(box, pins, {onPick, picked = -1, still = false, near = 8, top = 0} = {}) {
       this.box = box;
       this.near = near; // во сколько раз можно приблизить к «вся карта по ширине»
+      this.top = top; // сколько места сверху занято подписью поверх карты
       this.picked = picked;
       box.classList.add('map');
       const svg = node('svg', {'aria-hidden': 'true', preserveAspectRatio: 'none'}, box);
@@ -84,7 +85,7 @@
         Math.min((w - 120) / Math.max(x1 - x0, side), (h - 130) / Math.max(y1 - y0, side * .7)),
         this.min, this.max);
       this.cx = (x0 + x1) / 2;
-      this.cy = (y0 + y1) / 2;
+      this.cy = (y0 + y1) / 2 - this.top / 2 / this.scale;
       this.draw();
     }
 
@@ -157,7 +158,9 @@
       for (const i of order) {
         const p = this.pins[i], q = heads[i];
         const r = i === this.picked ? 29 : 23;
-        const spot = [
+        // Головка ушла за край или под карточку: подпись без неё только путает.
+        const seen = q.x > -19 && q.x < this.w + 19 && q.y > -19 && q.y < this.h - 28;
+        const spot = seen && [
           [q.x + r, q.y - p.lh / 2], [q.x - r - p.lw, q.y - p.lh / 2],
           [q.x - p.lw / 2, q.y - r - p.lh], [q.x - p.lw / 2, q.y + r],
         ].slice(p.loose ? 2 : 0).map(([x, y]) => [x, y, x + p.lw, y + p.lh]).find(free);
