@@ -11,7 +11,7 @@ from aiogram.types import (
 from src.db.base import SessionLocal
 from src.db.models import City, Country, User
 from src.handlers.nearby import display, friend_line
-from src.keyboards import MAIN_MENU_KB
+from src.keyboards import BACK_KB, BACK_ROW, MAIN_MENU_KB
 from src.services.analytics import track
 from src.services.cities import city_label, search_cities
 from src.services.trip_parse import format_dates
@@ -60,7 +60,7 @@ def _coming(session, me_telegram_id: int, city_id=None, country_code=None) -> li
 def _card(view: FriendView, trips=()) -> str:
     lines = [f"👤 {display(view)}"]
     if view.country_name is None:
-        lines.append("📍 локация скрыта или не указана")
+        lines.append("📍 город не показывает")
     else:
         if view.city_name is not None:
             lines.append(f"📍 {view.city_name}, {view.country_name}")
@@ -127,7 +127,9 @@ def _country_report(session, me_telegram_id: int, country) -> str:
 async def ask_name(callback: CallbackQuery, state: FSMContext) -> None:
     await state.set_state(FindFriend.waiting_for_name)
     if callback.message is not None:
-        await callback.message.answer("Кого ищем? Введи имя или username друга.")
+        await callback.message.answer(
+            "Кого ищем? Напиши имя или @username друга.", reply_markup=BACK_KB
+        )
     await callback.answer()
 
 
@@ -150,7 +152,7 @@ async def name_typed(message: Message, state: FSMContext) -> None:
     if not cards:
         await message.answer(
             "Не нашёл такого друга. Искать можно только среди взаимных "
-            "друзей — по имени или username.",
+            "друзей, по имени или @username.",
             reply_markup=MAIN_MENU_KB,
         )
         return
@@ -165,7 +167,8 @@ async def ask_scope(callback: CallbackQuery) -> None:
     kb = InlineKeyboardMarkup(
         inline_keyboard=[
             [InlineKeyboardButton(text="📍 В моём городе", callback_data="fic_mine")],
-            [InlineKeyboardButton(text="🌍 Указать другой", callback_data="fic_other")],
+            [InlineKeyboardButton(text="🌍 Другой город или страна", callback_data="fic_other")],
+            BACK_ROW,
         ]
     )
     if callback.message is not None:
@@ -192,7 +195,9 @@ async def in_my_city(callback: CallbackQuery) -> None:
 async def ask_city_name(callback: CallbackQuery, state: FSMContext) -> None:
     await state.set_state(CityLookup.waiting_for_city)
     if callback.message is not None:
-        await callback.message.answer("Какой город или страна? Введи название.")
+        await callback.message.answer(
+            "Какой город или страна? Напиши название.", reply_markup=BACK_KB
+        )
     await callback.answer()
 
 
@@ -233,7 +238,8 @@ async def lookup_typed(message: Message, state: FSMContext) -> None:
             )
             return
     await message.answer(
-        "Не нашёл ни города, ни страны с таким названием. Попробуй иначе."
+        "Не нашёл ни города, ни страны с таким названием. Попробуй написать иначе.",
+        reply_markup=BACK_KB,
     )
 
 

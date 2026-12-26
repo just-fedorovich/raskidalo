@@ -30,6 +30,7 @@
   };
   const GEAR = 'M4 7h9M19 7h1M4 17h1M11 17h9M13 7a3 3 0 1 0 6 0a3 3 0 1 0-6 0M5 17a3 3 0 1 0 6 0a3 3 0 1 0-6 0';
   const BACK = 'M15 5l-7 7 7 7';
+  const NEXT = 'M9 5l7 7-7 7';
   const TALK = 'M5 5h14a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1h-8l-5 4v-4H5a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1z';
 
   const plural = (n, one, few, many) => {
@@ -142,8 +143,8 @@
   };
   const invite = act(shareLink);
   const personCard = (p) => el('button', {class: 'person', 'aria-label': `Написать: ${p.name}`, onclick: () => write(p)},
-    el('b', {}, p.name, p.username && icon(TALK, 20)),
-    el('span', {}, p.ago ? `обновлено ${p.ago}` : 'город скрыт'));
+    el('b', {}, p.name),
+    el('span', {}, el('span', {}, p.ago ? `обновлено ${p.ago}` : 'город скрыт'), p.username && icon(TALK, 20)));
 
   // --- Главная ---
 
@@ -218,13 +219,12 @@
 
   const placeSheet = (pin) => {
     const people = pin.people.length > 0;
-    const old = pin.me && /(\d+) дн назад/.exec(home.ago || '');
     return [
       el('div', {class: 'title'},
         el('h2', {}, pin.name || pin.country),
         pin.me ? el('button', {class: 'link', onclick: () => go(cityScreen)}, 'ты здесь, сменить')
           : el('span', {class: 'muted'}, pin.id ? pin.country : 'город скрыт')),
-      old && Number(old[1]) >= 14 && el('div', {class: 'row'}, btn(`Отмечено ${home.ago}. Я всё ещё здесь`, 'paper small', act(async () => {
+      pin.me && home.stale && el('div', {class: 'row'}, btn(`Отмечено ${home.ago}. Я всё ещё здесь`, 'paper small', act(async () => {
         home = await api('POST', 'city/confirm', {city_id: home.city.id});
         buzz('success');
         toast('Отметил, город свежий');
@@ -322,7 +322,7 @@
       if (result === 'auto_mutual') { home = await api('GET', 'home'); goHome(); }
     });
     const form = el('form', {onsubmit: (e) => { e.preventDefault(); send(); }, class: 'push'},
-      el('label', {class: 'field'}, el('span', {}, 'или по имени в Telegram'), input),
+      el('label', {class: 'field'}, el('span', {}, 'если друг уже в боте, добавь по @username'), input),
       el('button', {class: 'btn', type: 'submit'}, 'Отправить заявку'));
     show([bar('Позвать друга'), el('section', {class: 'sheet fill'},
       el('h2', {}, 'Кого ещё раскидало?'),
@@ -476,7 +476,7 @@
     el('h2', {}, 'Куда едешь'),
     el('div', {class: 'list'}, home.trips.map((t) => el('button', {
       onclick: act(async () => go(tripScreen, await api('GET', `trips/${t.id}`)))},
-    el('span', {}, t.city), el('span', {class: 'muted'}, t.dates)))),
+    el('span', {}, t.city), el('span', {class: 'muted more'}, t.dates, icon(NEXT, 18))))),
     el('div', {class: 'push'}, btn('Ещё одна поездка', 'red', () => go(newTripScreen))))]);
 
   const newTripScreen = () => {
@@ -508,7 +508,7 @@
       el('div', {class: 'dates'},
         el('label', {class: 'field'}, el('span', {}, 'туда'), first),
         el('label', {class: 'field'}, el('span', {}, 'обратно'), last)),
-      el('p', {class: 'muted'}, 'Поездку увидят только взаимные друзья и только в пределах твоей приватности.'),
+      el('p', {class: 'muted'}, 'Поездку увидят только взаимные друзья, и ровно столько, сколько ты показываешь в настройках.'),
       el('div', {class: 'push'}, btn('Кто там из своих?', 'red', create)))]);
   };
 
@@ -521,7 +521,7 @@
     const title = el('h1', {}, t.to);
     // Длинное слово не переносим: «Санкт-Петербург» должен влезть целиком.
     const longest = Math.max(...t.to.split(/[\s-]/).map((w) => w.length));
-    title.style.fontSize = `${Math.min(50, Math.floor(360 / longest))}px`;
+    title.style.fontSize = `${Math.min(50, Math.floor((root.clientWidth - 72) * 1.12 / longest))}px`;
     let people;
     if (t.people.length) {
       people = [el('h2', {}, 'Там будут свои'), t.people.map(folk)];
@@ -548,7 +548,7 @@
       if (!sure) { sure = true; drop.textContent = 'Точно отменить?'; return; }
       act(async () => {
         home = await api('DELETE', `trips/${t.id}`);
-        toast(t.told ? 'Отменил. Друзьям скажи сам, я не пишу' : 'Поездка отменена');
+        toast(t.told ? 'Поездка отменена. Друзьям я об этом не пишу, лучше скажи им лично' : 'Поездка отменена');
         goHome();
       })(event);
     }}, 'Отменить поездку');
@@ -566,7 +566,7 @@
             t.km != null && fact('ради своих', `${t.km.toLocaleString('ru-RU')} км`))),
         el('div', {class: 'tear', 'aria-hidden': 'true'}),
         el('div', {class: 'folks'}, people)),
-      t.hidden && el('p', {class: 'muted', style: 'color:#fff'}, 'Поездку сейчас никто не видит: так настроена приватность.'),
+      t.hidden && el('p', {class: 'on-red small'}, 'Поездку сейчас никто не видит: так стоит в настройках.'),
       el('div', {class: 'two'},
         (t.can_tell || t.told) && btn(t.told ? 'Уже сказал' : 'Сказать им', '', tell, {disabled: t.told}),
         btn('Переслать билет', 'white', share)),
@@ -602,9 +602,9 @@
     const offset = scroll ? scroll.scrollTop : 0;
     const sheet = el('section', {class: 'sheet tall'},
       el('h1', {style: 'font-size:22px'}, 'Что видят друзья'),
-      el('div', {class: 'tabs'}, [['city', 'Город'], ['country', 'Страна'], ['none', 'Ничего']].map(([value, text]) =>
+      el('div', {class: `tabs ${s.invisible_mode ? 'off' : ''}`}, [['city', 'Город'], ['country', 'Страну'], ['none', 'Ничего']].map(([value, text]) =>
         el('button', {'aria-pressed': String(s.see === value), onclick: set('see', value)}, text))),
-      el('p', {class: 'muted'}, 'Точный адрес не видит никто. Мы его и сами не знаем.'),
+      el('p', {class: 'muted'}, s.invisible_mode ? 'Пока включена невидимка, друзья не видят ничего.' : 'Точный адрес не видит никто. Мы его и сами не знаем.'),
       el('div', {},
         toggle('invisible_mode', 'Невидимка', 'вытащить булавку, пока не передумаешь'),
         toggle('notify_nearby', 'Друг в моём городе', 'сообщать нам обоим'),

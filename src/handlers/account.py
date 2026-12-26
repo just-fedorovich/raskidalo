@@ -21,7 +21,7 @@ async def cmd_deleteme(message: Message, state: FSMContext) -> None:
         "⚠️ Это полностью удалит твой аккаунт: город, друзей, поездки, настройки и твою статистику. "
         "Отменить будет нельзя; повторный /start начнёт всё с чистого листа.\n\n"
         "Чтобы подтвердить, напиши слово: УДАЛИТЬ\n"
-        "Передумал(а) — отправь любое другое сообщение."
+        "Если передумаешь, отправь любое другое сообщение."
     )
 
 
@@ -31,14 +31,14 @@ async def confirm_typed(message: Message, state: FSMContext) -> None:
         return
     await state.clear()
     if (message.text or "").strip().upper() != "УДАЛИТЬ":
-        await message.answer("Удаление отменено. Ничего не тронуто — жми /start.")
+        await message.answer("Удаление отменено. Всё на месте. Открыть меню: /menu")
         return
     with SessionLocal.begin() as session:
         ok = delete_account(session, message.from_user.id)
     if not ok:
-        await message.answer("Аккаунт уже удалён. Вернуться — /start.")
+        await message.answer("Аккаунт уже удалён. Вернуться: /start")
         return
     await message.answer(
-        "Аккаунт удалён. Спасибо, что попробовал(а) Раскидало! "
-        "Захочешь вернуться — просто напиши /start."
+        "Аккаунт удалён. Спасибо за компанию! "
+        "Захочешь вернуться, просто напиши /start."
     )

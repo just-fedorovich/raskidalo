@@ -14,7 +14,7 @@ from aiogram.utils.deep_linking import create_start_link, create_startgroup_link
 from src.db.base import SessionLocal
 from src.db.models import User
 from src.handlers.friends import _display, request_people
-from src.keyboards import MAIN_MENU_KB
+from src.keyboards import BACK_ROW, MAIN_MENU_KB
 from src.services import rolls
 from src.services.analytics import track
 from src.services.friends import get_friendship
@@ -72,7 +72,7 @@ async def offer_roll(callback: CallbackQuery) -> None:
             "и сможет добавить их в друзья.\n\n"
             "Список участников я не собираю и переписку не читаю.",
             reply_markup=InlineKeyboardMarkup(
-                inline_keyboard=[[InlineKeyboardButton(text="👥 Выбрать чат", url=link)]]
+                inline_keyboard=[[InlineKeyboardButton(text="👥 Выбрать чат", url=link)], BACK_ROW]
             ),
         )
     await callback.answer()
@@ -96,7 +96,7 @@ def _roll_view(session, key: str, user_id: int) -> tuple[str, InlineKeyboardMark
             "тебя, когда отметятся, и смогут добавить в друзья.",
             MAIN_MENU_KB,
         )
-    lines = [f"✋ Отметил тебя. Из этого чата уже здесь — {len(people)}:"]
+    lines = [f"✋ Отметил тебя. Из этого чата уже здесь: {len(people)}."]
     new = []
     for person in people:
         link = get_friendship(session, user_id, person.telegram_id)

@@ -247,7 +247,8 @@ class WebappTest(unittest.IsolatedAsyncioTestCase):
             await self.call("POST", "/api/city", status=400, city_id=bad)
         with SessionLocal.begin() as s:
             s.get(Location, ANYA).updated_at_utc = utcnow() - timedelta(days=5)
-        self.assertEqual((await self.call("GET", "/api/home"))["ago"], "5 дн назад")
+        self.assertEqual((await self.call("GET", "/api/home"))["ago"], "5 дней назад")
+        self.assertFalse((await self.call("GET", "/api/home"))["stale"])
         home = await self.call("POST", "/api/city/confirm", city_id=TBILISI)
         self.assertEqual(home["ago"], "только что")
 

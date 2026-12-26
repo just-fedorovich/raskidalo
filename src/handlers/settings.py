@@ -2,6 +2,7 @@
 from aiogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup
 
 from src.db.base import SessionLocal
+from src.handlers.menu import show_screen
 from src.keyboards import AUTHOR_ROW, BACK_ROW, MAIN_MENU_KB, STATS_ROWS, is_author
 from src.services.analytics import track
 from src.services.settings import get_see, get_settings, set_see
@@ -47,8 +48,7 @@ def _menu(settings, user) -> tuple[str, InlineKeyboardMarkup]:
 async def show_settings(callback: CallbackQuery) -> None:
     with SessionLocal.begin() as session:
         text, kb = _menu(get_settings(session, callback.from_user.id), callback.from_user)
-    if callback.message is not None:
-        await callback.message.answer(text, reply_markup=kb)
+    await show_screen(callback, text, kb)
     await callback.answer()
 
 
