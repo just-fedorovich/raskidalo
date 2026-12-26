@@ -28,7 +28,7 @@ from src import jobs
 from src.db import split
 from src.db.base import Base, SessionLocal, engine
 from src.middlewares import UNAVAILABLE, RegionMiddleware
-from src.services import account, analytics, friends, residence, viewing
+from src.services import account, analytics, friends, residence, users, viewing
 from src.services.clock import utcnow
 
 _tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
@@ -238,6 +238,16 @@ class MovingTest(SplitCase):
         self.go(DAVID, HAIFA)
         self.assertEqual(self.people(self.ru), RU)
 
+    def test_newcomer_name_waits_for_the_city(self) -> None:
+        with SessionLocal.begin() as s:
+            self.assertTrue(users.register_user(s, 5, "Newcomer", "nick5"))
+        self.assertNotIn("Newcomer", repr(dump(engine)))
+        self.go(5, MOSCOW)
+        with SessionLocal.begin() as s:
+            users.update_name(s, 5, "Newcomer", "nick5")
+        self.assertIn("Newcomer", repr(dump(self.ru)))
+        self.assertNotIn("Newcomer", repr(dump(engine)))
+
     def test_forgotten_move_is_an_error(self) -> None:
         from src.services.locations import set_location
 
@@ -331,6 +341,7 @@ class OutageTest(MovingTest, unittest.IsolatedAsyncioTestCase):
 
     test_city_decides_the_base = None
     test_forgotten_move_is_an_error = None
+    test_newcomer_name_waits_for_the_city = None
     test_broken_move_keeps_a_person_in_one_base = None
     test_half_a_year_keeps_a_person_in_ru = None
     test_main_base_restored_from_older_copy = None

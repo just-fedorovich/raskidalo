@@ -19,6 +19,7 @@ from src.services.analytics import track
 from src.services.cities import city_label, nearest_cities, search_cities
 from src.services.locations import set_location
 from src.services.residence import prepare_move
+from src.services.users import update_name
 
 router = Router()
 
@@ -116,6 +117,8 @@ async def city_picked(callback: CallbackQuery, state: FSMContext) -> None:
             nearby = None
         else:
             moved = set_location(session, callback.from_user.id, city)
+            me = callback.from_user
+            update_name(session, me.id, me.first_name, me.username)
             track(
                 session, "location_updated", callback.from_user.id, {"moved": moved}
             )
