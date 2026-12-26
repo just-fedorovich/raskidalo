@@ -9,7 +9,8 @@ import tests.test_return_loop  # noqa: F401  isort: skip
 
 from aiogram import Bot, Dispatcher
 from aiogram.types import (
-    Chat, ChatMemberBanned, ChatMemberMember, ChatMemberUpdated, Message, Update, User as TgUser,
+    CallbackQuery, Chat, ChatMemberBanned, ChatMemberMember, ChatMemberUpdated,
+    InlineKeyboardButton, Message, Update, User as TgUser,
 )
 from aiohttp.test_utils import TestClient, TestServer
 from alembic import command
@@ -17,7 +18,7 @@ from alembic.config import Config
 
 from src.db.base import Base, SessionLocal
 from src.db.models import AnalyticsEvent, City, Country, Location, User, VisibilitySettings
-from src.handlers import account, menu, start, stats, trips
+from src.handlers import account, menu, settings, start, stats, trips
 from src.keyboards import AUTHOR_USERNAME
 from src.middlewares import ActivityMiddleware, ThrottleMiddleware
 from src.services.account import delete_account
@@ -25,7 +26,8 @@ from src.services.analytics import anon_user_id, track
 from src.services.clock import utcnow
 from src.services.friends import add_link, friend_map
 from src.services.invites import get_or_create_token
-from src.services.metrics import collect
+from src.services import presence
+from src.services.metrics import collect, live
 from src.services.sources import read_label
 from src.web.server import create_app
 from tests.test_menu import Telegram
@@ -38,12 +40,16 @@ dp = Dispatcher()
 throttle, activity = ThrottleMiddleware(), ActivityMiddleware()
 dp.update.middleware(throttle)
 dp.update.middleware(activity)
-for module in (start, menu, stats, account, trips):
+for module in (start, menu, stats, account, settings, trips):
     module.router._parent_router = None
     dp.include_router(module.router)
 
 
-class MetricsTest(unittest.IsolatedAsyncioTestCase):
+class MetricsCase(unittest.IsolatedAsyncioTestCase):
+    """Чистая база и помощники, без проверок."""
+
+    now = NOW
+
     @classmethod
     def setUpClass(cls) -> None:
         with patch("logging.config.fileConfig"):
@@ -68,10 +74,11 @@ class MetricsTest(unittest.IsolatedAsyncioTestCase):
         # Счётчики живут в процессе: у каждого теста свои.
         throttle._last.clear()
         activity._seen.clear()
+        presence._last.clear()
 
     def person(self, user_id: int, days_ago: int, src: dict | None = None,
                city: bool = True, username: str | None = None) -> None:
-        at = NOW - timedelta(days=days_ago)
+        at = self.now - timedelta(days=days_ago)
         with SessionLocal.begin() as s:
             s.add(User(telegram_id=user_id, first_name="Имя", username=username or f"u{user_id}",
                        created_at_utc=at))
@@ -82,7 +89,7 @@ class MetricsTest(unittest.IsolatedAsyncioTestCase):
         self.event(user_id, "user_registered", days_ago, src)
 
     def event(self, user_id: int, kind: str, days_ago: int, payload: dict | None = None) -> None:
-        with patch("src.services.analytics.utcnow", return_value=NOW - timedelta(days=days_ago)):
+        with patch("src.services.analytics.utcnow", return_value=self.now - timedelta(days=days_ago)):
             with SessionLocal.begin() as s:
                 track(s, kind, user_id, payload)
 
@@ -113,6 +120,8 @@ class MetricsTest(unittest.IsolatedAsyncioTestCase):
             return [e.payload_json for e in s.query(AnalyticsEvent).filter(
                 AnalyticsEvent.user_id_anon == anon_user_id(user_id)) if e.event_type == kind]
 
+
+class MetricsTest(MetricsCase):
     # --- Сбор ---
 
     async def test_source_of_a_newcomer(self) -> None:
@@ -143,14 +152,14 @@ class MetricsTest(unittest.IsolatedAsyncioTestCase):
         for bad in ("src_", "site", "src_сайт", "src_a b", "src_" + "a" * 61):
             self.assertIsNone(read_label(bad))
 
-    async def test_active_once_a_day_and_not_after_deletion(self) -> None:
+    async def test_active_once_an_hour_and_not_after_deletion(self) -> None:
         await self.send(NEW, "/start")
         await self.send(NEW, "/menu")
         self.assertEqual(len(self.events(NEW, "active")), 1)
-        with patch("src.middlewares.utcnow", return_value=utcnow() + timedelta(days=1)):
+        with patch("src.middlewares.utcnow", return_value=utcnow() + timedelta(hours=1)):
             await self.send(NEW, "/menu")
         self.assertEqual(len(self.events(NEW, "active")), 2)
-        with patch("src.middlewares.utcnow", return_value=utcnow() + timedelta(days=2)):
+        with patch("src.middlewares.utcnow", return_value=utcnow() + timedelta(hours=2)):
             await self.send(NEW, "/deleteme")
             await self.send(NEW, "УДАЛИТЬ")
             await self.send(NEW, "/menu")
@@ -219,7 +228,7 @@ class MetricsTest(unittest.IsolatedAsyncioTestCase):
         week = self.collect(7)
         self.assertEqual(week["funnel"]["came"], 1)
         self.assertEqual(week["now"], data["now"], "период не меняет верхние цифры")
-        self.assertEqual(sum(sum(w["new"].values()) for w in data["weeks"]), 3)
+        self.assertEqual(sum(sum(d["new"].values()) for d in data["daily"]), 3)
 
     def test_notifications_are_not_activity(self) -> None:
         self.person(ANYA, 20)
@@ -258,13 +267,50 @@ class MetricsTest(unittest.IsolatedAsyncioTestCase):
 
     # --- Доступ ---
 
-    async def test_command_answers_only_to_the_author(self) -> None:
+    async def test_only_the_author_sees_the_button(self) -> None:
         self.person(AUTHOR, 1, username=AUTHOR_USERNAME)
         self.person(ANYA, 1)
-        await self.send(AUTHOR, "/stats", AUTHOR_USERNAME)
-        self.assertIn("Людей: 1", self.tg.texts(AUTHOR)[-1])
-        await self.send(ANYA, "/stats", "u101")
-        self.assertNotIn("Людей", " ".join(self.tg.texts(ANYA)))
+        rows = [[InlineKeyboardButton(text="📊 Статистика", url="https://x.y")]]
+        with patch.object(settings, "STATS_ROWS", rows):
+            for user_id, name in ((AUTHOR, AUTHOR_USERNAME), (ANYA, "u101")):
+                for data in ("settings", "st_invis"):  # и после переключения
+                    throttle._last.clear()
+                    user = TgUser(id=user_id, is_bot=False, first_name="Г", username=name)
+                    message = Message(message_id=1, date=1, chat=Chat(id=user_id, type="private"))
+                    await dp.feed_update(self.bot, Update(update_id=1, callback_query=CallbackQuery(
+                        id="1", from_user=user, chat_instance="1", data=data, message=message)))
+                    shown = str([m for m in self.tg.calls if getattr(m, "chat_id", None) == user_id][-1])
+                    self.assertEqual("Статистика" in shown, user_id == AUTHOR)
+
+    # --- Прямо сейчас ---
+
+    async def test_live(self) -> None:
+        self.now = utcnow()
+        self.person(AUTHOR, 5, username=AUTHOR_USERNAME)
+        self.person(ANYA, 5)
+        with SessionLocal() as s:
+            before = live(s, utcnow())
+        self.assertEqual((before["people"], before["online"]), (2, 0))
+        await self.send(NEW, "/start src_vk")
+        await self.send(AUTHOR, "/menu", AUTHOR_USERNAME)
+        with SessionLocal() as s:
+            data = live(s, utcnow())
+        self.assertEqual((data["people"], data["online"], data["new_hour"], data["active_day"]), (3, 1, 1, 1))
+        self.assertEqual(data["hours"][-1]["new"], {"friends": 0, "links": 1, "other": 0})
+        with patch("src.services.presence.utcnow", return_value=utcnow() + timedelta(minutes=16)):
+            self.assertEqual(presence.online(), set())
+        await self.block(NEW, True)
+        with SessionLocal.begin() as s:
+            delete_account(s, ANYA)
+        with SessionLocal() as s:
+            data = live(s, utcnow())
+        self.assertEqual((data["people"], data["left_day"]), (2, 2))
+
+    def test_days_follow_the_authors_clock(self) -> None:
+        self.person(ANYA, 0)  # 12:00 UTC 20 января
+        with SessionLocal() as s:
+            data = collect(s, NOW, 1, timedelta(hours=13))
+        self.assertEqual((data["daily"][-1]["day"], data["funnel"]["came"]), ("2027-01-21", 1))
 
     async def test_page_data_only_for_the_author(self) -> None:
         self.person(AUTHOR, 1, username=AUTHOR_USERNAME)
@@ -279,6 +325,9 @@ class MetricsTest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(forged.status, 401)
             mine = await client.get("/api/stats?days=7", headers={"Authorization": sign(AUTHOR, **fake)})
             data = await mine.json()
+            for user_id, extra, status in ((ANYA, {}, 403), (AUTHOR, fake, 200)):
+                reply = await client.get("/api/stats/live", headers={"Authorization": sign(user_id, **extra)})
+                self.assertEqual(reply.status, status)
         self.assertEqual((mine.status, data["now"]["people"], data["bot"]), (200, 1, "TestBot"))
         self.assertNotIn(str(ANYA), str(data))
 

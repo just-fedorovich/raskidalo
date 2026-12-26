@@ -2,14 +2,15 @@
 
 Всё считается из тех же таблиц и обезличенных событий, что и scripts/stats.py.
 Города и страны сюда не попадают: история стран нужна только для закона.
-Автор в расчёт не входит: он в друзьях почти у всех и завысил бы любую цифру.
-Дни и недели — по UTC, неделя начинается в понедельник.
+Автор входит только в число зарегистрированных: он в друзьях почти у всех и
+завысил бы остальные цифры. Дни — по часам автора, неделя с понедельника.
 """
 
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 from statistics import mean, median
+from typing import NamedTuple
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -18,9 +19,11 @@ from src.db.models import AnalyticsEvent, Location, User
 from src.keyboards import AUTHOR_USERNAME
 from src.services.analytics import anon_user_id
 from src.services.friends import find_user_by_username, friend_map, invite_owners
+from src.services.presence import online
 
 WEEK = timedelta(days=7)
-CHART_WEEKS = 12
+CHART_DAYS = 30
+CHART_HOURS = 24
 COHORTS = 8
 COHORT_WEEKS = 6
 # Столько друзей, не считая автора, нужно, чтобы карта была полезной.
@@ -75,11 +78,26 @@ class Person:
         return any(day >= self.registered.date() + WEEK for day in self.days)
 
 
+class Event(NamedTuple):
+    kind: str
+    anon: str
+    payload: dict
+    at: datetime
+
+
+_EVENT = (
+    AnalyticsEvent.event_type,
+    AnalyticsEvent.user_id_anon,
+    AnalyticsEvent.payload_json,
+    AnalyticsEvent.created_at_utc,
+)
+
+
 def _monday(day: date) -> date:
     return day - timedelta(days=day.weekday())
 
 
-def _load(session: Session) -> tuple[dict[str, Person], list]:
+def _load(session: Session, shift: timedelta) -> tuple[dict[str, Person], list]:
     """Люди по обезличенному id и все события по порядку."""
     author = find_user_by_username(session, AUTHOR_USERNAME)
     author_id = author.telegram_id if author else None
@@ -88,7 +106,7 @@ def _load(session: Session) -> tuple[dict[str, Person], list]:
     inviters = invite_owners(session)
     people = {
         anon_user_id(user_id): Person(
-            registered=created,
+            registered=created + shift,
             has_city=user_id in located,
             friends=len(friends.get(user_id, set()) - {author_id}),
             invited=user_id in inviters,
@@ -100,17 +118,13 @@ def _load(session: Session) -> tuple[dict[str, Person], list]:
         )
         if user_id != author_id
     }
-    events = session.execute(
-        select(
-            AnalyticsEvent.event_type,
-            AnalyticsEvent.user_id_anon,
-            AnalyticsEvent.payload_json,
-            AnalyticsEvent.created_at_utc,
-        )
-    ).all()
+    events = [
+        Event(kind, anon, payload or {}, at + shift)
+        for kind, anon, payload, at in session.execute(select(*_EVENT))
+    ]
     # Не ORDER BY: события могут прийти из двух баз (src/db/split.py).
     # При равном времени регистрация первая: по ней судим о соседних событиях.
-    events.sort(key=lambda e: (e.created_at_utc, e.event_type != "user_registered"))
+    events.sort(key=lambda e: (e.at, e.kind != "user_registered"))
     return people, events
 
 
@@ -119,7 +133,6 @@ def _apply(people: dict[str, Person], events: list) -> None:
         person = people.get(anon)
         if person is None:
             continue
-        payload = payload or {}
         if kind == "user_registered":
             # Вернулся после /deleteme: в users осталась дата первого входа.
             person.registered = at
@@ -139,25 +152,19 @@ def _apply(people: dict[str, Person], events: list) -> None:
             person.days.add(at.date())
 
 
-def _weekly(people: list[Person], today: date) -> list[dict]:
-    this_week = _monday(today)
-    weeks = []
-    for back in range(CHART_WEEKS - 1, -1, -1):
-        start = this_week - back * WEEK
-        end = start + timedelta(days=6)
-        new = Counter(
-            GROUPS.get(p.src, "other")
-            for p in people
-            if start <= p.registered.date() <= end
-        )
-        weeks.append(
+def _daily(people: list[Person], today: date) -> list[dict]:
+    rows = []
+    for back in range(CHART_DAYS - 1, -1, -1):
+        day = today - timedelta(days=back)
+        new = Counter(GROUPS.get(p.src, "other") for p in people if p.registered.date() == day)
+        rows.append(
             {
-                "week": start.isoformat(),
+                "day": day.isoformat(),
                 "new": {group: new[group] for group in ("friends", "links", "other")},
-                "active": sum(p.active(start, end) for p in people),
+                "active": sum(day in p.days for p in people),
             }
         )
-    return weeks
+    return rows
 
 
 def _cohorts(people: list[Person], today: date) -> list[dict]:
@@ -214,9 +221,55 @@ def _sources(people: list[Person], today: date) -> list[dict]:
     return sorted(rows, key=lambda row: (-row["came"], row["name"]))
 
 
-def collect(session: Session, now: datetime, days: int = 0) -> dict:
-    """Все показатели. days — период для воронки, источников и действий, 0 — всё время."""
-    by_anon, events = _load(session)
+def live(session: Session, now: datetime) -> dict:
+    """Прямо сейчас и за последние сутки. Читает мало: страница спрашивает часто."""
+    author = find_user_by_username(session, AUTHOR_USERNAME)
+    author_id = author.telegram_id if author else None
+    users = set(session.scalars(select(User.telegram_id).where(User.deleted_at_utc.is_(None))))
+    people = {anon_user_id(user_id) for user_id in users - {author_id}}
+    this_hour = now.replace(minute=0, second=0, microsecond=0)
+    first = this_hour - timedelta(hours=CHART_HOURS - 1)
+    new = [Counter() for _ in range(CHART_HOURS)]
+    active = [set() for _ in range(CHART_HOURS)]
+    left = 0
+    for row in session.execute(select(*_EVENT).where(AnalyticsEvent.created_at_utc >= first)):
+        event = Event(*row)
+        slot = min(int((event.at - first) / timedelta(hours=1)), CHART_HOURS - 1)
+        if event.kind in ("account_deleted", "bot_blocked"):
+            left += 1
+        if event.anon not in people:
+            continue
+        if event.kind == "user_registered":
+            new[slot][GROUPS.get((event.payload or {}).get("src"), "other")] += 1
+        if event.kind not in NOT_ACTIVITY:
+            active[slot].add(event.anon)
+    return {
+        "people": len(users),
+        "online": len(online() & (users - {author_id})),
+        "new_hour": sum(new[-1].values()),
+        "new_day": sum(sum(c.values()) for c in new),
+        "active_day": len(set().union(*active)),
+        "left_day": left,
+        "hours": [
+            {
+                "at": (first + timedelta(hours=i)).isoformat() + "Z",
+                "new": {group: new[i][group] for group in ("friends", "links", "other")},
+                "active": len(active[i]),
+            }
+            for i in range(CHART_HOURS)
+        ],
+    }
+
+
+def collect(
+    session: Session, now: datetime, days: int = 0, shift: timedelta = timedelta()
+) -> dict:
+    """Все показатели. days — период для воронки, источников и действий, 0 — всё время.
+
+    shift — на сколько часы автора впереди UTC.
+    """
+    now += shift
+    by_anon, events = _load(session, shift)
     _apply(by_anon, events)
     people = list(by_anon.values())
     today = now.date()
@@ -229,9 +282,8 @@ def collect(session: Session, now: datetime, days: int = 0) -> dict:
     month = [p for p in people if p.active(month_ago, today)]
     features = []
     for name, kinds in FEATURES:
-        who = [e.user_id_anon for e in events
-               if e.event_type in kinds and e.user_id_anon in by_anon
-               and e.created_at_utc.date() >= since]
+        who = [e.anon for e in events
+               if e.kind in kinds and e.anon in by_anon and e.at.date() >= since]
         features.append({"name": name, "people": len(set(who)), "times": len(who)})
 
     return {
@@ -245,7 +297,7 @@ def collect(session: Session, now: datetime, days: int = 0) -> dict:
             "inviters": sum(p.invited for p in people),
             "by_invite": sum(p.src in ("invite", "roll") for p in people),
             "blocked": sum(p.blocked for p in people),
-            "deleted": sum(e.event_type == "account_deleted" for e in events),
+            "deleted": sum(e.kind == "account_deleted" for e in events),
         },
         "friends": {
             "average": round(mean(counts), 1) if counts else 0,
@@ -259,14 +311,14 @@ def collect(session: Session, now: datetime, days: int = 0) -> dict:
                 )
             ],
         },
-        "weeks": _weekly(people, today),
+        "daily": _daily(people, today),
         "cohorts": _cohorts(people, today),
         "funnel": _outcome(recent, today),
         "sources": _sources(recent, today),
         "features": features,
         # С этого дня в активность идёт любое нажатие, раньше — только важные действия.
         "full_since": next(
-            (e.created_at_utc.date().isoformat() for e in events if e.event_type == "active"),
+            (e.at.date().isoformat() for e in events if e.kind == "active"),
             None,
         ),
     }

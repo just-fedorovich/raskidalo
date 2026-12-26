@@ -27,6 +27,13 @@ SPLIT_REGIONS = os.getenv("SPLIT_REGIONS", "").strip().lower()
 WEBAPP_URL = os.getenv("WEBAPP_URL", "").strip().rstrip("/")
 PORT = int(os.getenv("PORT", "") or 8080)
 
+# Дашборд автора в Notion (Этап 17). Ключ внутреннего подключения Notion; пусто — выключено.
+NOTION_TOKEN = os.getenv("NOTION_TOKEN", "").strip()
+# Таблица «Данные статистики». Это адрес, а не секрет: без ключа он бесполезен.
+NOTION_STATS_SOURCE = (
+    os.getenv("NOTION_STATS_SOURCE", "").strip() or "442ca3ec-9e32-8124-b7d5-000bdc38bc96"
+)
+
 # Хранилище копий базы (ADR-22). Заданы только на проде, на компьютере пусто.
 BACKUP_BUCKET = os.getenv("BACKUP_BUCKET", "")
 BACKUP_ENDPOINT = os.getenv("BACKUP_ENDPOINT", "")

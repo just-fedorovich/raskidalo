@@ -31,6 +31,13 @@ _WEBAPP_ROWS = (
     else []
 )
 
+# Только в настройках автора (is_author): у остальных ни кнопки, ни команды нет.
+STATS_ROWS = (
+    [[InlineKeyboardButton(text="📊 Статистика", web_app=WebAppInfo(url=f"{WEBAPP_URL}/stats.html"))]]
+    if WEBAPP_URL
+    else []
+)
+
 # Под картинкой-приветствием; None — webapp выключен.
 WELCOME_KB = (
     InlineKeyboardMarkup(

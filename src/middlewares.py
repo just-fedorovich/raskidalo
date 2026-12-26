@@ -5,7 +5,7 @@
 """
 
 import time
-from datetime import date
+from datetime import datetime
 from typing import Any, Awaitable, Callable
 
 import sentry_sdk
@@ -18,6 +18,7 @@ from src.db.base import SessionLocal
 from src.db.models import User
 from src.services.analytics import track
 from src.services.clock import utcnow
+from src.services.presence import touch
 
 WINDOW_SECONDS = 1.0
 
@@ -57,15 +58,15 @@ class ThrottleMiddleware(BaseMiddleware):
 
 
 class ActivityMiddleware(BaseMiddleware):
-    """Раз в день отмечает, что человек пользовался ботом (Этап 17).
+    """Отмечает, что человек пользуется ботом: не чаще раза в час (Этап 17).
 
     После ответа, а не до: /start сначала должен завести человека, а после
-    /deleteme отмечать уже некого. Кто отмечен сегодня, помним в памяти;
+    /deleteme отмечать уже некого. Кто уже отмечен, помним в памяти;
     лишняя отметка после перезапуска счёту не мешает.
     """
 
     def __init__(self) -> None:
-        self._day: date | None = None
+        self._hour: datetime | None = None
         self._seen: set[int] = set()
 
     async def __call__(
@@ -89,9 +90,10 @@ class ActivityMiddleware(BaseMiddleware):
         return result
 
     def _mark(self, user_id: int) -> None:
-        today = utcnow().date()
-        if self._day != today:
-            self._day, self._seen = today, set()
+        touch(user_id)
+        hour = utcnow().replace(minute=0, second=0, microsecond=0)
+        if self._hour != hour:
+            self._hour, self._seen = hour, set()
         if user_id in self._seen:
             return
         with SessionLocal.begin() as session:

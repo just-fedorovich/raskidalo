@@ -6,7 +6,7 @@
 """
 
 import asyncio
-from datetime import date
+from datetime import date, timedelta
 from urllib.parse import quote
 
 from aiogram import Bot
@@ -45,7 +45,7 @@ from src.services.friends import (
 )
 from src.services.invites import get_or_create_token
 from src.services.locations import confirm_location, set_location
-from src.services.metrics import collect
+from src.services.metrics import collect, live
 from src.services.residence import prepare_move
 from src.services.settings import SEE, get_see, get_settings, set_see
 from src.services.trip_parse import MAX_AHEAD_DAYS, check_dates, format_dates
@@ -212,18 +212,38 @@ async def home(request: web.Request) -> web.Response:
 # --- Статистика, только для автора (Этап 17) ---
 
 
-def _metrics(days: int) -> dict:
+def _metrics(days: int, shift: timedelta) -> dict:
     with SessionLocal() as session:
-        return collect(session, utcnow(), days)
+        return collect(session, utcnow(), days, shift)
+
+
+def _live() -> dict:
+    with SessionLocal() as session:
+        return live(session, utcnow())
+
+
+def _only_author(request: web.Request) -> None:
+    if not is_author(request["user"]):
+        raise Refusal(403, "author", "Эта страница только для автора бота.")
+
+
+@routes.get("/api/stats/live")
+async def stats_live(request: web.Request) -> web.Response:
+    """Что происходит прямо сейчас: страница спрашивает каждые 10 секунд."""
+    _only_author(request)
+    return web.json_response(await asyncio.to_thread(_live))
 
 
 @routes.get("/api/stats")
 async def stats(request: web.Request) -> web.Response:
-    if not is_author(request["user"]):
-        raise Refusal(403, "author", "Эта страница только для автора бота.")
-    days = {"7": 7, "30": 30}.get(request.query.get("days", ""), 0)
+    _only_author(request)
+    days = {"1": 1, "7": 7, "30": 30}.get(request.query.get("days", ""), 0)
+    try:  # на сколько минут часы автора впереди UTC
+        minutes = max(-720, min(840, int(request.query.get("tz", "0"))))
+    except ValueError:
+        raise BAD from None
     # В потоке: подсчёт не должен задерживать ответы бота.
-    data = await asyncio.to_thread(_metrics, days)
+    data = await asyncio.to_thread(_metrics, days, timedelta(minutes=minutes))
     me = await request.app[BOT].me()
     return web.json_response({**data, "bot": me.username})
 

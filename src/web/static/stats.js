@@ -44,7 +44,8 @@
   const asTable = (heads, rows) => el('details', {}, el('summary', {}, 'Показать таблицей'), table(heads, rows));
 
   /* Столбики. items: {name, tip, parts: [[число, цвет]]}; подписаны последний и самый высокий. */
-  const columns = (items, every) => {
+  const columns = (items, step = 1) => {
+    const every = step === 1;
     const totals = items.map((item) => item.parts.reduce((sum, [n]) => sum + n, 0));
     const top = Math.max(1, ...totals);
     const best = totals.indexOf(Math.max(...totals));
@@ -56,8 +57,8 @@
           parts.map(([n, color], k) => el('i', {class: k ? null : 'end',
             style: `height:${Math.max(2, (n / top) * 118)}px;background:${color}`})));
       })),
-      el('div', {class: 'names'}, items.map((item, i) =>
-        el('span', {}, every || (items.length - 1 - i) % 3 === 0 ? item.name : ''))),
+      el('div', {class: step > 1 ? 'names sparse' : 'names'}, items.map((item, i) =>
+        el('span', {}, (items.length - 1 - i) % step === 0 ? item.name : ''))),
     ];
   };
   const bars = (items) => {
@@ -73,33 +74,50 @@
     ['friends', 'Позвали друзья', 'var(--friends)'],
   ];
 
-  const tiles = ({now, friends}) => {
-    const tile = (label, value, note, main) => el('div', {class: main ? 'tile main' : 'tile'},
-      el('span', {}, label), el('b', {}, typeof value === 'number' ? num(value) : value), el('small', {}, note));
-    return el('div', {class: 'tiles'},
-      tile('Живых кругов', now.circles, '2+ друга, город указан, заходили за 30 дней', true),
-      tile('Людей', now.people, `+${num(now.new_week)} за 7 дней`),
-      tile('Заходили за 7 дней', now.active_week, `${part(now.active_week, now.active_month)} от месяца`),
-      tile('Заходили за 30 дней', now.active_month, `${part(now.active_month, now.people)} от всех`),
-      tile('Друзей в среднем', friends.average, `медиана ${num(friends.median)}, у кого есть город`));
-  };
+  const tile = (label, value, note, main) => el('div', {class: main ? 'tile main' : 'tile'},
+    el('span', {}, label), el('b', {}, num(value)), el('small', {}, note));
+  const nowTiles = (live) => el('div', {class: 'tiles'},
+    tile('Зарегистрировано сейчас', live.people, 'Вместе с тобой. Обновляется само', true),
+    tile('Сейчас в боте', live.online, 'были за 15 минут'),
+    tile('Новых за час', live.new_hour, `${num(live.new_day)} за сутки`),
+    tile('Заходили за сутки', live.active_day, `${part(live.active_day, live.people - 1)} от всех`),
+    tile('Ушли за сутки', live.left_day, 'удалились или заблокировали'));
+  const tiles = ({now, friends}) => el('div', {class: 'tiles four'},
+    tile('Живых кругов', now.circles, '2+ друга, заходили за 30 дней'),
+    tile('Заходили за 7 дней', now.active_week, `${part(now.active_week, now.people)} от всех`),
+    tile('Заходили за 30 дней', now.active_month, `${part(now.active_month, now.people)} от всех`),
+    tile('Друзей в среднем', friends.average, `медиана ${num(friends.median)}, у кого есть город`));
 
-  const growth = ({weeks}) => card('Новые люди по неделям', 'Подписан понедельник. Последняя неделя ещё идёт.',
+  /* Новые и активные: rows — [{name, full, new, active}], step — через сколько подписывать. */
+  const growth = (title, note, rows, step) => card(title, note,
     el('div', {class: 'legend'}, GROUPS.map(([, name, color]) =>
       el('span', {}, el('i', {style: `background:${color}`}), name))),
-    columns(weeks.map((w) => ({
-      name: day(w.week),
-      parts: GROUPS.map(([key, , color]) => [w.new[key], color]),
-      tip: `Неделя с ${day(w.week)}\n` + GROUPS.map(([key, name]) => `${name}: ${w.new[key]}`).join('\n'),
-    }))),
-    asTable(['Неделя с', ...GROUPS.map(([, name]) => name)],
-      weeks.map((w) => [day(w.week), ...GROUPS.map(([key]) => w.new[key])])));
+    columns(rows.map((r) => ({
+      name: r.name,
+      parts: GROUPS.map(([key, , color]) => [r.new[key], color]),
+      tip: `${r.full}\n` + GROUPS.map(([key, name]) => `${name}: ${r.new[key]}`).join('\n'),
+    })), step),
+    asTable(['Когда', ...GROUPS.map(([, name]) => name)],
+      rows.map((r) => [r.full, ...GROUPS.map(([key]) => r.new[key])])));
+  const activity = (title, note, rows, step) => card(title, note,
+    columns(rows.map((r) => ({name: r.name, parts: [[r.active, 'var(--links)']],
+      tip: `${r.full}\nЗаходили: ${r.active}`})), step),
+    asTable(['Когда', 'Заходили'], rows.map((r) => [r.full, r.active])));
 
-  const activity = ({weeks, full_since: since}) => card('Кто заходил, по неделям',
-    since ? `Любое действие считаем с ${day(since)}, раньше — только важные.` : 'Пока считаем только важные действия.',
-    columns(weeks.map((w) => ({name: day(w.week), parts: [[w.active, 'var(--links)']],
-      tip: `Неделя с ${day(w.week)}\nЗаходили: ${w.active}`}))),
-    asTable(['Неделя с', 'Заходили'], weeks.map((w) => [day(w.week), w.active])));
+  const byHours = (live) => {
+    const rows = live.hours.map((h) => {
+      const hour = new Date(h.at).toLocaleTimeString('ru-RU', {hour: '2-digit', minute: '2-digit'});
+      return {...h, name: hour, full: `С ${hour}`};
+    });
+    return [growth('Новые люди по часам', 'Последние сутки, крайний столбик — текущий час.', rows, 6),
+      activity('Кто заходил, по часам', 'Сколько разных людей было в каждом часе.', rows, 6)];
+  };
+  const byDays = ({daily, full_since: since}) => {
+    const rows = daily.map((d) => ({...d, name: day(d.day), full: day(d.day)}));
+    return [growth('Новые люди по дням', 'Последние 30 дней, крайний столбик — сегодня.', rows, 7),
+      activity('Кто заходил, по дням', since ? `Любое действие считаем с ${day(since)}, раньше — только важные.`
+        : 'Пока считаем только важные действия.', rows, 7)];
+  };
 
   const HEAT = ['#EAF2FC', '#CBDFF7', '#9CC3EF', '#5E9BE3', '#2A78D6'];
   const cohorts = ({cohorts: rows}) => {
@@ -119,7 +137,7 @@
 
   const circle = ({friends, now}) => card('Сколько у людей друзей', `Среди ${num(friends.of)} с городом. Ты как друг не считаешься.`,
     columns(friends.spread.map((s) => ({name: s.name, parts: [[s.people, 'var(--links)']],
-      tip: `Друзей ${s.name}: ${s.people} чел.`})), true),
+      tip: `Друзей ${s.name}: ${s.people} чел.`}))),
     table(['Приглашения', ''], [
       ['Позвали кого-то сами', `${num(now.inviters)} (${part(now.inviters, now.people)})`],
       ['Пришли от друзей', `${num(now.by_invite)} (${part(now.by_invite, now.people)})`],
@@ -178,44 +196,90 @@
   const features = ({features: rows}) => card('Чем пользуются', 'Сколько разных людей сделали это за период.',
     bars(rows.map((r) => ({name: r.name, n: r.people, tip: `${r.people} чел., ${r.times} раз`}))));
 
-  const load = async (days) => {
-    const response = await fetch('/api/stats?days=' + days, {headers: {Authorization: 'tma ' + (tg ? tg.initData : '')}});
-    const data = await response.json();
+  const load = async (path) => {
+    let response, data;
+    try {
+      response = await fetch('/api/stats' + path, {headers: {Authorization: 'tma ' + (tg ? tg.initData : '')}});
+      data = await response.json();
+    } catch (error) {
+      throw new Error('Нет связи. Попробую ещё раз.');
+    }
     if (!response.ok) throw new Error(data.text);
     return data;
   };
+  const loadAll = (days) => load(`?days=${days}&tz=${-new Date().getTimezoneOffset()}`);
 
   let chosen = 0;
+  const nowBox = el('div', {class: 'stack'});
+  const hoursBox = el('div', {class: 'pair'});
+  const allBox = el('div', {class: 'stack'});
   const byPeriod = el('div', {class: 'pair'});
-  const showPeriod = (data) => byPeriod.replaceChildren(funnel(data), sources(data), features(data), maker(data));
+  const fresh = el('p', {class: 'note'});
+  let makerCard;
+
+  /* Перерисовать, не закрыв раскрытые таблицы. */
+  const redraw = (box, ...cards) => {
+    const open = [...box.querySelectorAll('details')].map((d) => d.open);
+    box.replaceChildren(...cards);
+    box.querySelectorAll('details').forEach((d, i) => { d.open = Boolean(open[i]); });
+  };
+  const showLive = (data) => {
+    redraw(nowBox, nowTiles(data));
+    redraw(hoursBox, ...byHours(data));
+    fresh.textContent = 'Обновлено в ' + new Date().toLocaleTimeString('ru-RU');
+  };
+  const showAll = (data) => {
+    redraw(allBox, tiles(data), el('div', {class: 'pair'}, byDays(data), cohorts(data), circle(data)));
+    makerCard = makerCard || maker(data); // своё поле ввода не трогаем
+    redraw(byPeriod, funnel(data), sources(data), features(data));
+    byPeriod.append(makerCard);
+  };
   const period = el('div', {class: 'period', role: 'group', 'aria-label': 'Период'},
-    [[7, '7 дней'], [30, '30 дней'], [0, 'Всё время']].map(([days, name]) =>
+    [[1, 'Сегодня'], [7, '7 дней'], [30, '30 дней'], [0, 'Всё время']].map(([days, name]) =>
       el('button', {'aria-pressed': String(days === chosen), onclick: async (event) => {
         const button = event.currentTarget;
         chosen = days;
         try {
-          const data = await load(days);
+          const data = await loadAll(days);
           if (chosen !== days) return;
           for (const other of period.children) other.setAttribute('aria-pressed', String(other === button));
-          showPeriod(data);
+          showAll(data);
         } catch (error) {
           toast(error.message);
         }
       }}, name)));
 
+  // Живые цифры — раз в 10 секунд, остальное — раз в минуту. Свёрнутая страница молчит.
+  let turn = 0;
+  const refresh = async () => {
+    if (!document.hidden) {
+      try {
+        showLive(await load('/live'));
+        turn += 1;
+        if (turn % 6 === 0) {
+          const days = chosen;
+          const data = await loadAll(days);
+          if (chosen === days) showAll(data);
+        }
+      } catch (error) {
+        fresh.textContent = error.message;
+      }
+    }
+    setTimeout(refresh, 10000);
+  };
+
   const start = async () => {
     if (tg) { tg.ready(); tg.expand(); }
     try {
-      const data = await load(chosen);
-      showPeriod(data);
-      root.replaceChildren(
-        el('h1', {}, 'Статистика'),
-        el('p', {class: 'note'}, 'Все цифры без тебя: ты в друзьях почти у всех. Удалившие аккаунт видны только в строке «Удалили». Дни по UTC.'),
-        tiles(data),
-        el('div', {class: 'pair'}, growth(data), activity(data), cohorts(data), circle(data)),
-        period, byPeriod);
+      const [live, all] = await Promise.all([load('/live'), loadAll(chosen)]);
+      showLive(live);
+      showAll(all);
+      root.replaceChildren(el('h1', {}, 'Статистика'), fresh, nowBox, hoursBox,
+        el('p', {class: 'note'}, 'Дальше всё без тебя: ты в друзьях почти у всех. Удалившие аккаунт видны только в строке «Удалили».'),
+        allBox, period, byPeriod);
+      setTimeout(refresh, 10000);
     } catch (error) {
-      root.replaceChildren(el('p', {class: 'note'}, error.message || 'Нет связи. Открой страницу ещё раз.'));
+      root.replaceChildren(el('p', {class: 'note'}, error.message));
     }
   };
   start();
