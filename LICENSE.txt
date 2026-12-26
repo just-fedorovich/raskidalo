@@ -2,7 +2,7 @@
 Copyright (c) 2026 Aleksandr Fedorovich. All rights reserved.
 
 Licensor: Aleksandr Fedorovich (sochiblack@gmail.com)
-Software: Raskidalo, https://github.com/just_fedorovich/raskidalo
+Software: Raskidalo, https://github.com/just-fedorovich/raskidalo
 License:  PolyForm Strict License 1.0.0
           https://polyformproject.org/licenses/strict/1.0.0
 

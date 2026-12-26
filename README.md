@@ -10,8 +10,8 @@ City data: [GeoNames](https://www.geonames.org/), licensed under CC BY 4.0.
 5. Приватность: меню «⚙️ Настройки» — кто видит, что именно видно, режим невидимки.
 6. Удалить аккаунт полностью: /deleteme.
 
-Privacy Policy: https://just_fedorovich.github.io/raskidalo/privacy
-Terms: https://just_fedorovich.github.io/raskidalo/terms
+Privacy Policy: https://just-fedorovich.github.io/raskidalo/privacy
+Terms: https://just-fedorovich.github.io/raskidalo/terms
 
 ## Лицензия
 
