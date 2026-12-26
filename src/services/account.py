@@ -3,13 +3,14 @@
 Пользователь — soft delete (deleted_at_utc + затирание имени),
 чтобы повторный /start мог реактивировать аккаунт (ветка Этапа 2).
 Локация, настройки и дружбы — hard delete (privacy by default).
-Аналитика не трогается — она анонимна (HMAC, ADR-1).
+События аналитики этого человека тоже стираются (ADR-21).
 """
 
 from sqlalchemy import delete, or_
 from sqlalchemy.orm import Session
 
 from src.db.models import Friendship, Location, User, VisibilitySettings
+from src.services.analytics import forget, track_deletion
 from src.services.clock import utcnow
 from src.services.trips import delete_user_trips
 
@@ -32,6 +33,8 @@ def delete_account(session: Session, user_id: int) -> bool:
         )
     )
     delete_user_trips(session, user_id)
+    forget(session, user_id)
+    track_deletion(session)
     user.first_name = "Удалённый аккаунт"
     user.username = None
     user.invite_token = None

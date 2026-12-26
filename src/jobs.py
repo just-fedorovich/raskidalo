@@ -20,6 +20,7 @@ from src.db.base import SessionLocal
 from src.handlers.nearby import arrival_message, check_message
 from src.handlers.trips import coming_message, match_message, prompt_message
 from src.services.analytics import track
+from src.services.backup import backup_if_due
 from src.services.nearby import (
     LOUD_HOURS,
     local_hour,
@@ -132,7 +133,13 @@ async def remind_trips(bot: Bot) -> None:
             _track(user_id, f"trip_prompt_{kind}")
 
 
-JOBS = [announce_arrivals, ask_cities, announce_matches, remind_trips]
+async def backup_database(bot: Bot) -> None:
+    """Раз в сутки — копия базы в хранилище Railway (ADR-21)."""
+    # В потоке: выгрузка не должна задерживать ответы бота.
+    await asyncio.to_thread(backup_if_due)
+
+
+JOBS = [announce_arrivals, ask_cities, announce_matches, remind_trips, backup_database]
 
 
 async def run_jobs(bot: Bot) -> None:

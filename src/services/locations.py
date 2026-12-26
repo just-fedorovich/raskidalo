@@ -9,13 +9,16 @@ from src.services.clock import utcnow
 ANNOUNCE_DELAY = timedelta(minutes=5)
 
 
-def set_location(session: Session, telegram_id: int, city: City) -> None:
+def set_location(session: Session, telegram_id: int, city: City) -> bool:
     """Upsert текущей локации пользователя (флоу 0.5.2).
+
+    True, если человек сменил один город на другой.
 
     Единственное место, где меняется город. Новый город ставит в очередь
     уведомление друзьям (Этап 10), отправляет его src/jobs.py.
     """
     location = session.get(Location, telegram_id)
+    moved = location is not None and location.city_id != city.id
     if location is None:
         location = Location(user_id=telegram_id)
         session.add(location)
@@ -29,6 +32,7 @@ def set_location(session: Session, telegram_id: int, city: City) -> None:
     location.country_code = city.country_code
     location.city_id = city.id
     location.updated_at_utc = utcnow()
+    return moved
 
 
 def confirm_location(session: Session, telegram_id: int, city_id: int) -> City | None:
