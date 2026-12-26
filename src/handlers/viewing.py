@@ -78,7 +78,7 @@ def _city_report(session, me_telegram_id: int, city: City) -> str:
         session,
         "city_lookup",
         me_telegram_id,
-        {"scope": "city", "city_id": city.id, "found": len(views)},
+        {"scope": "city", "found": len(views)},
     )
     label = city_label(session, city)
     coming = _coming(session, me_telegram_id, city_id=city.id)

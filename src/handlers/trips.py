@@ -623,8 +623,8 @@ async def _move(callback: CallbackQuery, home: bool) -> None:
         if city is None:
             await callback.answer("Этот вопрос уже неактуален.", show_alert=True)
             return
-        set_location(session, user_id, city)
-        track(session, "location_updated", user_id, {"city_id": city.id, "via": "trip"})
+        moved = set_location(session, user_id, city)
+        track(session, "location_updated", user_id, {"moved": moved, "via": "trip"})
         if home:
             session.delete(trip)
         session.flush()

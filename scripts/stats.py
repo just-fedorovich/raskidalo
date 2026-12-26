@@ -47,7 +47,6 @@ with SessionLocal() as session:
         )
     ):
         befriended |= {a, b}
-    # Все события нужны целиком: смена города сравнивается с предыдущим.
     events = session.execute(
         select(
             AnalyticsEvent.event_type,
@@ -61,7 +60,6 @@ searched: set[str] = set()
 invites_created = 0
 opened: set[str] = set()
 accepted = 0
-last_city: dict[str, int] = {}
 city_changes = 0
 city_changers: set[str] = set()
 returns: Counter[str] = Counter()
@@ -74,11 +72,9 @@ for event_type, anon, payload, created_at in events:
         if payload.get("found", 0) > 0:
             searched.add(anon)
     elif event_type == "location_updated":
-        city_id = payload.get("city_id")
-        if recent and anon in last_city and last_city[anon] != city_id:
+        if recent and payload.get("moved"):
             city_changes += 1
             city_changers.add(anon)
-        last_city[anon] = city_id
     elif not recent:
         continue
     elif event_type in ("nearby_notified", "city_check_sent", "location_confirmed"):

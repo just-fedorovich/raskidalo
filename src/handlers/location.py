@@ -110,9 +110,9 @@ async def city_picked(callback: CallbackQuery, state: FSMContext) -> None:
             label = None
             nearby = None
         else:
-            set_location(session, callback.from_user.id, city)
+            moved = set_location(session, callback.from_user.id, city)
             track(
-                session, "location_updated", callback.from_user.id, {"city_id": city_id}
+                session, "location_updated", callback.from_user.id, {"moved": moved}
             )
             label = city_label(session, city)
             nearby = who_is_here(session, callback.from_user.id, city)

@@ -145,7 +145,7 @@ async def still_here(callback: CallbackQuery) -> None:
     with SessionLocal.begin() as session:
         city = confirm_location(session, callback.from_user.id, city_id)
         if city is not None:
-            track(session, "location_confirmed", callback.from_user.id, {"city_id": city_id})
+            track(session, "location_confirmed", callback.from_user.id)
             text = f"✅ Отметил: {city_label(session, city)}."
             nearby = who_is_here(session, callback.from_user.id, city)
             if nearby:
