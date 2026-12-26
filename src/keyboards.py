@@ -26,7 +26,10 @@ MAIN_MENU_KB = InlineKeyboardMarkup(
             InlineKeyboardButton(text="🔍 Найти друга", callback_data="find_friend"),
             InlineKeyboardButton(text="👥 Друзья в городе", callback_data="friends_in_city"),
         ],
-        [InlineKeyboardButton(text="📨 Позвать друга", callback_data="invite")],
+        [
+            InlineKeyboardButton(text="📨 Позвать друга", callback_data="invite"),
+            InlineKeyboardButton(text="👥 Кто из чата", callback_data="roll"),
+        ],
         [InlineKeyboardButton(text="⚙️ Настройки", callback_data="settings")],
         [InlineKeyboardButton(text="💬 Написать автору", url=AUTHOR_URL)],
     ]

@@ -11,7 +11,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 # Первым: этот модуль подменяет DATABASE_URL до импорта src.
-from tests import test_regions, test_return_loop, test_trips  # isort: skip
+from tests import test_contacts, test_regions, test_return_loop, test_trips  # isort: skip
 from tests.test_regions import DAVID, IVAN, MAYA, NAMES, OLGA, RU  # isort: skip
 
 import unittest
@@ -196,8 +196,9 @@ class ButtonTest(SplitCase):
         self.press()
         with self.ru.begin() as c:
             c.execute(text("UPDATE alembic_version SET version_num = 'f1b6d94a7c02'"))
-            for name in ("friend_links", "country_stays", "region_people"):
+            for name in ("friend_links", "country_stays", "region_people", "roll_marks"):
                 c.execute(text(f"DROP TABLE {name}"))
+            c.execute(text("ALTER TABLE visibility_settings DROP COLUMN findable"))
             c.execute(text(
                 "CREATE TABLE friendships (user_a_id BIGINT, user_b_id BIGINT, status VARCHAR(16),"
                 " created_at_utc TIMESTAMP, source VARCHAR(16), mutual_at_utc TIMESTAMP)"
@@ -206,6 +207,7 @@ class ButtonTest(SplitCase):
         self.assertEqual(split.version_of(self.ru), split.version_of(engine))
         with self.assertRaises(RuntimeError):  # откат схемы стёр бы список людей РФ
             test_regions.alembic(command.downgrade, "f1b6d94a7c02")
+        test_regions.alembic(command.upgrade, "head")  # отказ был на второй миграции из двух
 
 
 class MovingTest(SplitCase):
@@ -502,6 +504,16 @@ class TripsFriendsInRu(InTwoBases, test_trips.TripsTest):
 
 class TripsMeInRu(InTwoBases, test_trips.TripsTest):
     ru_people = {test_trips.ANYA}
+
+
+class ContactsFriendsInRu(InTwoBases, test_contacts.ContactsTest):
+    ru_people = {test_contacts.BORYA}
+    test_downgrade_drops_bans = None  # откат схемы, к двум базам не относится
+
+
+class ContactsMeInRu(InTwoBases, test_contacts.ContactsTest):
+    ru_people = {test_contacts.ANYA}
+    test_downgrade_drops_bans = None
 
 
 if __name__ == "__main__":

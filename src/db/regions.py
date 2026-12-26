@@ -13,6 +13,7 @@ OWNER_COLUMN = {
     "friend_links": "owner_id",
     "trips": "user_id",
     "country_stays": "user_id",
+    "roll_marks": "user_id",
 }
 
 # Владелец записан хешем (src/services/analytics.py), а не telegram_id.

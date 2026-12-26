@@ -32,6 +32,7 @@ from src.services.nearby import (
     wants_nearby,
 )
 from src.services.residence import daily
+from src.services.rolls import purge_old
 from src.services.trips import purge_past, take_matches, take_prompts
 
 TICK_SECONDS = 60
@@ -143,6 +144,12 @@ async def backup_database(bot: Bot) -> None:
     await asyncio.to_thread(backup_if_due)
 
 
+async def forget_rolls(bot: Bot) -> None:
+    """Отметки в чатах живут 30 дней (Этап 14)."""
+    with SessionLocal.begin() as session:
+        purge_old(session)
+
+
 _counted: date | None = None
 
 
@@ -163,6 +170,7 @@ JOBS = [
     ask_cities,
     announce_matches,
     remind_trips,
+    forget_rolls,
     backup_database,
 ]
 

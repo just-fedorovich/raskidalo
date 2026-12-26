@@ -127,7 +127,7 @@ def _country_report(session, me_telegram_id: int, country) -> str:
 async def ask_name(callback: CallbackQuery, state: FSMContext) -> None:
     await state.set_state(FindFriend.waiting_for_name)
     if callback.message is not None:
-        await callback.message.answer("Кого ищем? Введи имя или @username друга.")
+        await callback.message.answer("Кого ищем? Введи имя или username друга.")
     await callback.answer()
 
 
@@ -150,7 +150,7 @@ async def name_typed(message: Message, state: FSMContext) -> None:
     if not cards:
         await message.answer(
             "Не нашёл такого друга. Искать можно только среди взаимных "
-            "друзей — по имени или @username.",
+            "друзей — по имени или username.",
             reply_markup=MAIN_MENU_KB,
         )
         return
