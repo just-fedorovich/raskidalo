@@ -41,7 +41,7 @@ class ThrottleMiddleware(BaseMiddleware):
         user = data.get("event_from_user")
         if user is not None:
             now = time.monotonic()
-            if now - self._last.get(user.id, 0.0) < WINDOW_SECONDS:
+            if now - self._last.get(user.id, float("-inf")) < WINDOW_SECONDS:
                 return None
             self._last[user.id] = now
         return await handler(event, data)
