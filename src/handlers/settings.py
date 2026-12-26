@@ -2,7 +2,7 @@
 from aiogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup
 
 from src.db.base import SessionLocal
-from src.keyboards import AUTHOR_ROW, BACK_ROW, MAIN_MENU_KB
+from src.keyboards import AUTHOR_ROW, BACK_ROW, MAIN_MENU_KB, STATS_ROWS, is_author
 from src.services.analytics import track
 from src.services.settings import get_see, get_settings, set_see
 
@@ -16,7 +16,7 @@ def _on(value: bool) -> str:
     return "вкл" if value else "выкл"
 
 
-def _menu(settings) -> tuple[str, InlineKeyboardMarkup]:
+def _menu(settings, user) -> tuple[str, InlineKeyboardMarkup]:
     see = SEE_LABELS[get_see(settings)]
     now = "ничего, включена невидимка" if settings.invisible_mode else see
     text = (
@@ -35,6 +35,7 @@ def _menu(settings) -> tuple[str, InlineKeyboardMarkup]:
     kb = InlineKeyboardMarkup(
         inline_keyboard=[
             *([InlineKeyboardButton(text=t, callback_data=d)] for t, d in rows),
+            *(STATS_ROWS if is_author(user) else []),
             AUTHOR_ROW,
             BACK_ROW,
         ]
@@ -45,7 +46,7 @@ def _menu(settings) -> tuple[str, InlineKeyboardMarkup]:
 @router.callback_query(F.data == "settings")
 async def show_settings(callback: CallbackQuery) -> None:
     with SessionLocal.begin() as session:
-        text, kb = _menu(get_settings(session, callback.from_user.id))
+        text, kb = _menu(get_settings(session, callback.from_user.id), callback.from_user)
     if callback.message is not None:
         await callback.message.answer(text, reply_markup=kb)
     await callback.answer()
@@ -59,7 +60,7 @@ async def _switch(callback: CallbackQuery, field: str) -> None:
         else:
             setattr(settings, field, not getattr(settings, field))
         track(session, "settings_changed", callback.from_user.id, {"field": field})
-        text, kb = _menu(settings)
+        text, kb = _menu(settings, callback.from_user)
     if callback.message is not None:
         try:
             await callback.message.edit_text(text, reply_markup=kb)

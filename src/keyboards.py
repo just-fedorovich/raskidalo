@@ -7,6 +7,12 @@ from src.config.settings import WEBAPP_URL
 AUTHOR_USERNAME = "fedorovich"
 AUTHOR_URL = f"https://t.me/{AUTHOR_USERNAME}?text=" + quote("Привет! Я насчёт Raskidalo: ")
 
+
+def is_author(user) -> bool:
+    """Автор бота: username подтверждает Telegram, у двух людей он не совпадёт."""
+    return (user.username or "").lower() == AUTHOR_USERNAME
+
+
 # Главное меню: только разделы (Этап 16). Всё остальное лежит внутри них.
 # Старые callback_data живут дальше: их кнопки остались в чатах людей.
 
@@ -21,6 +27,13 @@ AUTHOR_ROW = [InlineKeyboardButton(text="💬 Написать автору", ur
 # Кнопка есть, только когда webapp включён (Этап 15).
 _WEBAPP_ROWS = (
     [[InlineKeyboardButton(text="🗺 Карта своих", web_app=WebAppInfo(url=WEBAPP_URL))]]
+    if WEBAPP_URL
+    else []
+)
+
+# Только в настройках автора (is_author): у остальных ни кнопки, ни команды нет.
+STATS_ROWS = (
+    [[InlineKeyboardButton(text="📊 Статистика", web_app=WebAppInfo(url=f"{WEBAPP_URL}/stats.html"))]]
     if WEBAPP_URL
     else []
 )

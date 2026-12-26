@@ -1,0 +1,56 @@
+/* Статистика для автора (Этап 17). Шрифты и цвета — из app.css. */
+:root{--friends:#E4261C;--links:#2A78D6;--other:#C98500;--line:#EADFD4}
+html,body{height:auto;min-height:100%;overflow:visible;background:var(--paper)}
+body{-webkit-user-select:auto;user-select:auto}
+#stats{max-width:1080px;margin:0 auto;padding:calc(var(--top) + 20px) 16px var(--bottom);display:grid;gap:14px}
+#stats h1{font-size:24px}
+#stats h2{font:700 17px/1.3 Onest,sans-serif}
+#stats .note{font-size:14px}
+.card{background:#fff;border-radius:20px;padding:18px;display:flex;flex-direction:column;gap:12px;min-width:0}
+.stack,.pair{display:grid;gap:14px}
+.pair{display:grid;gap:14px;align-items:start}
+.tiles{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.tile{background:#fff;border-radius:18px;padding:14px 16px;display:flex;flex-direction:column;gap:2px}
+.tile b{font-size:30px;line-height:1.1}
+.tile span{font-size:14px}
+.tile small{font-size:13px;color:var(--muted)}
+.tile.main{grid-column:1/-1;background:var(--ink);color:#fff}
+.tile.main b{font-size:52px}
+.tile.main small{color:#D8CEC6}
+
+.legend{display:flex;flex-wrap:wrap;gap:4px 16px;font-size:13px;color:var(--muted)}
+.legend i{display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:6px}
+.cols{display:flex;height:150px;border-bottom:1px solid var(--line)}
+.col{flex:1;min-width:0;display:flex;flex-direction:column;justify-content:flex-end;align-items:center;gap:2px;cursor:default}
+.col em{font:600 12px Onest,sans-serif;color:var(--ink)}
+.col i{width:min(24px,70%);flex:none}
+.col i.end{border-radius:4px 4px 0 0}
+.names{display:flex;margin-top:-6px;font-size:12px;color:var(--muted)}
+.names span{flex:1;min-width:0;text-align:center;white-space:nowrap}
+.sparse span:last-child{display:flex;justify-content:flex-end}
+
+.meters{display:grid;gap:10px}
+.meter{display:grid;grid-template-columns:1fr auto;gap:4px 12px;font-size:15px}
+.meter b{font-variant-numeric:tabular-nums}
+.meter span:last-child{grid-column:1/-1;height:10px;border-radius:0 4px 4px 0;background:#F6EEE6}
+.meter i{display:block;height:100%;border-radius:0 4px 4px 0;background:var(--links)}
+
+.scroll{overflow-x:auto;margin:0 -18px;padding:0 18px}
+#stats table{border-collapse:collapse;width:100%;font-size:14px;font-variant-numeric:tabular-nums}
+#stats th{font-weight:500;color:var(--muted);text-align:right;padding:6px 8px;font-size:13px;vertical-align:bottom}
+#stats td{text-align:right;padding:8px;border-top:1px solid var(--line);white-space:nowrap}
+#stats th.heat{text-align:center;padding:6px 2px}
+#stats th:first-child,#stats td:first-child{text-align:left;padding-left:0;white-space:normal}
+#stats td.heat{border:2px solid #fff;border-radius:8px;text-align:center;padding:8px 2px;min-width:36px;font-size:13px}
+details summary{color:var(--muted);font-size:14px;min-height:32px;cursor:pointer}
+
+.period{display:flex;gap:6px;position:sticky;top:var(--top);z-index:1;background:var(--paper);padding:6px 0}
+.period button{flex:1 1 auto;padding:0 6px;min-height:44px;border-radius:22px;background:#fff;text-align:center;font-weight:600;font-size:14px}
+.period button[aria-pressed=true]{background:var(--ink);color:#fff}
+.maker{display:flex;gap:8px}
+.maker input{flex:1;min-width:0;height:48px;border:1px solid var(--off);border-radius:14px;padding:0 14px;background:#fff}
+.maker .btn{min-height:48px}
+.url{overflow-wrap:anywhere;font-weight:600}
+#tip{position:fixed;z-index:9;max-width:240px;padding:8px 12px;border-radius:10px;background:var(--ink);color:#fff;font-size:13px;white-space:pre-line;pointer-events:none}
+#tip[hidden]{display:none}
+@media(min-width:760px){.pair{grid-template-columns:1fr 1fr}.tiles{grid-template-columns:1.4fr repeat(4,1fr)}.tile.main{grid-column:auto}.tiles.four{grid-template-columns:repeat(4,1fr)}}
