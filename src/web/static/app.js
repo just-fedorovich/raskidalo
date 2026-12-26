@@ -30,6 +30,7 @@
   };
   const GEAR = 'M4 7h9M19 7h1M4 17h1M11 17h9M13 7a3 3 0 1 0 6 0a3 3 0 1 0-6 0M5 17a3 3 0 1 0 6 0a3 3 0 1 0-6 0';
   const BACK = 'M15 5l-7 7 7 7';
+  const NEXT = 'M9 5l7 7-7 7';
   const TALK = 'M5 5h14a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1h-8l-5 4v-4H5a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1z';
 
   const plural = (n, one, few, many) => {
@@ -330,24 +331,46 @@
       btn('Отправить ссылку', 'red', invite), form)]);
   };
 
-  // --- Первый вход (Этап 16) ---
+  // --- Ярлык на домашнем экране ---
 
-  const {pin, ghost, head, scene, confetti, COLORS} = window.Faces;
-
-  /* Метка «ждёт первого друга» лежит в самом телефоне: серверу она не нужна. */
-  const WAIT = `waiting:${(tg && tg.initDataUnsafe && tg.initDataUnsafe.user || {}).id || 0}`;
-  const waiting = (value) => {
-    try {
-      if (value === undefined) return localStorage.getItem(WAIT) === '1';
-      if (value) localStorage.setItem(WAIT, '1'); else localStorage.removeItem(WAIT);
-    } catch (error) { /* хранилище закрыто: обойдёмся без праздника */ }
-    return false;
+  /* Ярлык ставит сам Telegram: на Android своим окном, на айфоне через страницу
+     в браузере. Открывает он «главное приложение» бота, поэтому без настройки
+     в @BotFather сервер отвечает shortcut: false, и ярлык мы не предлагаем. */
+  let shortcut = null; // unknown | missed | added | unsupported; null — нельзя или ещё не знаем
+  const iphone = Boolean(tg) && tg.platform === 'ios';
+  const canShortcut = () => shortcut === 'unknown' || shortcut === 'missed';
+  const checkShortcut = () => {
+    if (!home.shortcut || !can('8.0') || !(iphone || /^android/.test(tg.platform))) return;
+    tg.checkHomeScreenStatus((status) => { shortcut = status; });
   };
 
+  // --- Первый вход (Этап 16) ---
+
+  const {pin, ghost, head, scene, homescreen, confetti, COLORS} = window.Faces;
+
+  /* Метка «ждёт первого друга» лежит в самом телефоне: серверу она не нужна. */
+  const flag = (name) => {
+    const key = `${name}:${(tg && tg.initDataUnsafe && tg.initDataUnsafe.user || {}).id || 0}`;
+    return (value) => {
+      try {
+        if (value === undefined) return localStorage.getItem(key) === '1';
+        if (value) localStorage.setItem(key, '1'); else localStorage.removeItem(key);
+      } catch (error) { /* хранилище закрыто: обойдёмся без праздника */ }
+      return false;
+    };
+  };
+  const waiting = flag('waiting');
+  const offered = flag('shortcut'); // ярлык в онбординге предлагаем один раз
+
+  /* Последний шаг, про ярлык, есть не у всех: см. canShortcut. */
+  const dots = (step) => {
+    const total = canShortcut() || step > 3 ? 4 : 3;
+    return el('div', {class: 'dots', role: 'img', 'aria-label': `Шаг ${step} из ${total}`},
+      Array.from({length: total}, (_, i) => el('i', {class: i + 1 === step ? 'now' : i + 1 < step ? 'done' : ''})));
+  };
   const hero = (step, title, ...rest) => el('header', {class: 'hero'},
     stack.length > 1 && backButton(),
-    step > 0 && el('div', {class: 'dots', role: 'img', 'aria-label': `Шаг ${step} из 3`},
-      [1, 2, 3].map((i) => el('i', {class: i === step ? 'now' : i < step ? 'done' : ''}))),
+    step > 0 && dots(step),
     el('h1', {}, title), rest);
   const stage = (...parts) => el('div', {class: 'stage'}, scene(390, 380, ...parts));
 
@@ -403,13 +426,12 @@
       })}, text)));
     fill();
     const next = () => {
-      if (home.requests.length) goHome();
+      if (home.requests.length) finish();
       else if (home.friends) go(friendsScreen);
       else go(inviteScreen);
     };
     party([{...home.city, me: true, label: home.city.name, face: head('yellow', [.3, 1])}], {size: 104, near: 10, top: 70},
-      home.friends || home.requests.length ? null : el('div', {class: 'dots', role: 'img', 'aria-label': 'Шаг 2 из 3'},
-        el('i', {class: 'done'}), el('i', {class: 'now'}), el('i')),
+      home.friends || home.requests.length ? null : dots(2),
       el('h1', {}, `${home.city.name}, есть!`),
       el('p', {class: 'note'}, 'Что показывать друзьям?'), tabs,
       el('p', {class: 'muted'}, 'Видят только взаимные друзья. Поменять можно в любой момент.'),
@@ -417,7 +439,7 @@
   };
 
   const inviteScreen = (sent = false) => {
-    const done = () => { waiting(true); goHome(); };
+    const done = () => { waiting(true); finish(); };
     const send = act(async () => {
       await shareLink();
       stack[stack.length - 1] = [inviteScreen, true];
@@ -452,7 +474,40 @@
     party(pins, {size: 62, near: 9, top: 40},
       el('h1', {}, 'Вот теперь', el('br'), 'не пусто'),
       el('p', {class: 'note'}, `${count(home.friends, 'свой', 'своих', 'своих')}, ${count(cities, 'город', 'города', 'городов')}. Соберёшься в поездку, подскажу, с кем пересечься.`),
-      btn('Открыть карту', 'red', goHome));
+      btn('Открыть карту', 'red', finish));
+  };
+
+  /* Конец онбординга: один раз предложить ярлык, потом карта. */
+  const finish = () => {
+    if (!canShortcut() || offered()) { goHome(); return; }
+    offered(true);
+    go(shortcutScreen, 4);
+  };
+  const shortcutScreen = (step = 0, asked = false) => {
+    const leave = step ? goHome : back;
+    const add = () => {
+      tg.addToHomeScreen(); // сразу по нажатию: Android ждёт касания не дольше 10 секунд
+      stack[stack.length - 1] = [shortcutScreen, step, true];
+      draw(); // отказ телефона Telegram не сообщает, поэтому выход и повтор всегда под рукой
+    };
+    const text = iphone
+      ? 'Откроется браузер. Нажми там «Поделиться» и выбери «На экран „Домой“».'
+      : 'Телефон спросит, добавить ли ярлык. Соглашайся.';
+    show([hero(step, ['Карта в одно', el('br'), 'касание'],
+      el('p', {}, 'Поставь Раскидало на экран телефона, и искать чат не придётся.'),
+      el('p', {}, text)),
+    stage(...homescreen()),
+    el('div', {class: 'foot'},
+      asked ? btn(step ? 'Открыть карту' : 'Готово', '', leave) : btn('Добавить ярлык', '', add),
+      asked ? btn('Добавить ещё раз', 'plain small', add) : btn(step ? 'Потом' : 'Не сейчас', 'plain small', leave))],
+    'onb', COLORS.sky, COLORS.sky);
+  };
+  const shortcutAdded = () => {
+    shortcut = 'added';
+    buzz('success');
+    toast('Ярлык на экране');
+    const [screen, step] = stack[stack.length - 1] || [];
+    if (screen === shortcutScreen) (step ? goHome : back)();
   };
 
   const firstFriend = () => {
@@ -609,7 +664,9 @@
         toggle('invisible_mode', 'Невидимка', 'вытащить булавку, пока не передумаешь'),
         toggle('notify_nearby', 'Друг в моём городе', 'сообщать нам обоим'),
         toggle('ask_city', 'Спрашивать, где я', 'раз в месяц, без фанатизма'),
-        toggle('findable', 'Меня можно найти', 'по @username и в контактах Telegram')));
+        toggle('findable', 'Меня можно найти', 'по @username и в контактах Telegram'),
+        canShortcut() && el('button', {class: 'switch', onclick: () => go(shortcutScreen)},
+          el('span', {}, el('b', {}, 'Ярлык на экран телефона'), el('small', {}, 'открывать карту, не заходя в чат')), icon(NEXT))));
     show([el('div', {class: 'preview'}, backButton(), el('div', {class: 'seen'}, seen), box), sheet]);
     sheet.scrollTop = offset;
     if (home.city) {
@@ -629,6 +686,7 @@
   const load = async () => {
     try {
       home = await api('GET', 'home?open=1');
+      checkShortcut();
       begin();
     } catch (error) {
       if (!(error instanceof Failure)) throw error;
@@ -644,6 +702,7 @@
     if (can('6.1')) {
       tg.BackButton.onClick(back);
     }
+    if (can('8.0')) tg.onEvent('homeScreenAdded', shortcutAdded);
     if (can('7.7')) tg.disableVerticalSwipes(); // иначе карта закрывается, когда её тянут вниз
   }
   // Вернулся в карту спустя время: на главной освежаем данные.
