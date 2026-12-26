@@ -11,6 +11,7 @@ from src.middlewares import ThrottleMiddleware
 from src.handlers.location import router as location_router
 from src.handlers.settings import router as settings_router
 from src.handlers.start import router as start_router
+from src.services.scrub import scrub_event
 
 if SENTRY_DSN:
     sentry_sdk.init(
@@ -18,6 +19,10 @@ if SENTRY_DSN:
         environment=ENV,
         # Ctrl+C — штатная остановка, не ошибка: в Sentry не репортим.
         ignore_errors=[KeyboardInterrupt],
+        # Токен бота входит в URL Bot API — вырезаем его до отправки.
+        before_breadcrumb=scrub_event,
+        before_send=scrub_event,
+        before_send_transaction=scrub_event,
     )
 
 
