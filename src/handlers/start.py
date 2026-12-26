@@ -13,8 +13,9 @@ from src.keyboards import MAIN_MENU_KB
 from src.services.analytics import track
 from src.services.cities import city_label
 from src.services.clock import time_ago
-from src.services.invites import open_invite
+from src.services.invites import find_inviter, open_invite
 from src.services.rolls import is_payload
+from src.services.sources import origin, read_label
 from src.services.users import register_user
 from src.services.viewing import my_city
 
@@ -41,12 +42,19 @@ async def cmd_start(
         is_new = register_user(
             session, tg_user.id, tg_user.first_name, tg_user.username
         )
-        if is_new:
-            track(session, "user_registered", tg_user.id)
+        label = read_label(token)
+        if label and find_inviter(session, token) is None:
+            token = ""  # метка поста, а не личная ссылка с таким же началом
+        else:
+            label = None
         if token:
             # Пользователь должен попасть в БД раньше заявки (FK).
             session.flush()
             result, inviter_id = open_invite(session, tg_user.id, token)
+        if is_new:
+            track(
+                session, "user_registered", tg_user.id, origin(label, bool(roll), result)
+            )
         city = my_city(session, tg_user.id)
         if city is not None:
             location = session.get(Location, tg_user.id)

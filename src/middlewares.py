@@ -5,13 +5,19 @@
 """
 
 import time
+from datetime import date
 from typing import Any, Awaitable, Callable
 
+import sentry_sdk
 from aiogram import BaseMiddleware
 from aiogram.types import TelegramObject
 from sqlalchemy.exc import DBAPIError
 
 from src.db import split
+from src.db.base import SessionLocal
+from src.db.models import User
+from src.services.analytics import track
+from src.services.clock import utcnow
 
 WINDOW_SECONDS = 1.0
 
@@ -26,6 +32,9 @@ class ThrottleMiddleware(BaseMiddleware):
         event: TelegramObject,
         data: dict[str, Any],
     ) -> Any:
+        if getattr(event, "my_chat_member", None) is not None:
+            # Разблокировка приходит вместе со /start и не должна его съесть.
+            return await handler(event, data)
         message = getattr(event, "message", None)
         if message is not None and message.contact is not None:
             # Несколько карточек контактов приходят разом (Этап 14).
@@ -45,6 +54,52 @@ class ThrottleMiddleware(BaseMiddleware):
                 return None
             self._last[user.id] = now
         return await handler(event, data)
+
+
+class ActivityMiddleware(BaseMiddleware):
+    """Раз в день отмечает, что человек пользовался ботом (Этап 17).
+
+    После ответа, а не до: /start сначала должен завести человека, а после
+    /deleteme отмечать уже некого. Кто отмечен сегодня, помним в памяти;
+    лишняя отметка после перезапуска счёту не мешает.
+    """
+
+    def __init__(self) -> None:
+        self._day: date | None = None
+        self._seen: set[int] = set()
+
+    async def __call__(
+        self,
+        handler: Callable[[TelegramObject, dict[str, Any]], Awaitable[Any]],
+        event: TelegramObject,
+        data: dict[str, Any],
+    ) -> Any:
+        result = await handler(event, data)
+        user, chat = data.get("event_from_user"), data.get("event_chat")
+        if (
+            user is not None
+            and chat is not None
+            and chat.type == "private"
+            and getattr(event, "my_chat_member", None) is None
+        ):
+            try:
+                self._mark(user.id)
+            except Exception as error:  # статистика не должна мешать боту
+                sentry_sdk.capture_exception(error)
+        return result
+
+    def _mark(self, user_id: int) -> None:
+        today = utcnow().date()
+        if self._day != today:
+            self._day, self._seen = today, set()
+        if user_id in self._seen:
+            return
+        with SessionLocal.begin() as session:
+            user = session.get(User, user_id)
+            if user is None or user.deleted_at_utc is not None:
+                return
+            track(session, "active", user_id)
+        self._seen.add(user_id)
 
 
 UNAVAILABLE = "Сейчас не могу открыть твои данные. Попробуй через несколько минут."

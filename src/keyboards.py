@@ -7,6 +7,12 @@ from src.config.settings import WEBAPP_URL
 AUTHOR_USERNAME = "fedorovich"
 AUTHOR_URL = f"https://t.me/{AUTHOR_USERNAME}?text=" + quote("Привет! Я насчёт Raskidalo: ")
 
+
+def is_author(user) -> bool:
+    """Автор бота: username подтверждает Telegram, у двух людей он не совпадёт."""
+    return (user.username or "").lower() == AUTHOR_USERNAME
+
+
 # Главное меню: только разделы (Этап 16). Всё остальное лежит внутри них.
 # Старые callback_data живут дальше: их кнопки остались в чатах людей.
 

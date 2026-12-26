@@ -13,11 +13,12 @@ from src.handlers.menu import router as menu_router
 from src.handlers.nearby import router as nearby_router
 from src.handlers.viewing import router as viewing_router
 from src.jobs import run_jobs
-from src.middlewares import RegionMiddleware, ThrottleMiddleware
+from src.middlewares import ActivityMiddleware, RegionMiddleware, ThrottleMiddleware
 from src.handlers.location import router as location_router
 from src.handlers.rolls import group_router, router as rolls_router
 from src.handlers.settings import router as settings_router
 from src.handlers.start import router as start_router
+from src.handlers.stats import router as stats_router
 from src.handlers.trips import router as trips_router
 from src.services.scrub import scrub_event
 from src.web.server import start_webapp
@@ -58,12 +59,14 @@ async def main() -> None:
     bot = Bot(BOT_TOKEN)
     dp = Dispatcher()
     dp.update.middleware(ThrottleMiddleware())
+    dp.update.middleware(ActivityMiddleware())
     dp.update.middleware(RegionMiddleware())
     # Первым: в группах работает только перекличка.
     dp.include_router(group_router)
     dp.include_router(start_router)
     # До диалогов: команды работают и тогда, когда бот ждёт город или имя.
     dp.include_router(menu_router)
+    dp.include_router(stats_router)
     dp.include_router(account_router)
     dp.include_router(location_router)
     dp.include_router(friends_router)

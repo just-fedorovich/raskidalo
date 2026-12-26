@@ -88,27 +88,40 @@ def friend_ids(session: Session, user_id: int) -> list[int]:
     return ids
 
 
-def circle_stats(
-    session: Session, user_ids: set[int], author_id: int | None
-) -> tuple[Counter[int], set[int]]:
-    """Для Проверки 9: сколько у каждого друзей, не считая автора, и кто звал сам.
+def friend_map(session: Session) -> dict[int, set[int]]:
+    """Взаимные друзья сразу всех людей, для статистики."""
+    pairs: dict[str, list[int]] = {}
+    for link_id, owner_id in session.execute(
+        select(FriendLink.link_id, FriendLink.owner_id).where(FriendLink.status == "mutual")
+    ):
+        pairs.setdefault(link_id, []).append(owner_id)
+    friends: dict[int, set[int]] = {}
+    for sides in pairs.values():
+        for owner_id in sides:
+            friends.setdefault(owner_id, set()).update(set(sides) - {owner_id})
+    return friends
 
-    Звал сам — это тот, по чьей ссылке пришла заявка.
-    """
-    friends = Counter(
-        {
-            user_id: len(set(_other_ids(session, user_id, "mutual")) - {author_id})
-            for user_id in user_ids
-        }
-    )
-    inviters = set(
+
+def invite_owners(session: Session) -> set[int]:
+    """Звал сам — это тот, по чьей ссылке пришла заявка."""
+    return set(
         session.scalars(
             select(FriendLink.owner_id).where(
                 FriendLink.source == "invite", FriendLink.direction == "in"
             )
         )
     )
-    return friends, inviters & user_ids
+
+
+def circle_stats(
+    session: Session, user_ids: set[int], author_id: int | None
+) -> tuple[Counter[int], set[int]]:
+    """Для Проверки 9: сколько у каждого друзей, не считая автора, и кто звал сам."""
+    everyone = friend_map(session)
+    friends = Counter(
+        {user_id: len(everyone.get(user_id, set()) - {author_id}) for user_id in user_ids}
+    )
+    return friends, invite_owners(session) & user_ids
 
 
 def get_friendship(session: Session, user_id: int, other_id: int) -> FriendLink | None:

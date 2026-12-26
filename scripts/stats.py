@@ -77,7 +77,7 @@ trips_with_friends = 0
 for event_type, anon, payload, created_at in events:
     payload = payload or {}
     recent = created_at >= since
-    if event_type in ("friend_lookup", "city_lookup", "friends_viewed"):
+    if event_type in ("friend_lookup", "city_lookup", "friends_viewed", "webapp_opened"):
         if payload.get("found", 0) > 0:
             searched.add(anon)
     elif event_type == "location_updated":

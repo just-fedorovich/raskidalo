@@ -5,6 +5,7 @@
 соединяют двух людей (ADR-23).
 """
 
+import asyncio
 from datetime import date
 from urllib.parse import quote
 
@@ -24,6 +25,7 @@ from src.handlers.location import forget_city_question
 from src.handlers.menu import next_step
 from src.handlers.trips import PROBLEMS, TELL_REFUSALS, clean_ticket, take_announcement
 from src.jobs import notify
+from src.keyboards import is_author
 from src.services.analytics import track
 from src.services.cities import (
     city_label,
@@ -31,7 +33,7 @@ from src.services.cities import (
     distance_between,
     suggest_cities,
 )
-from src.services.clock import time_ago
+from src.services.clock import time_ago, utcnow
 from src.services.friends import (
     block_requests,
     can_find,
@@ -43,6 +45,7 @@ from src.services.friends import (
 )
 from src.services.invites import get_or_create_token
 from src.services.locations import confirm_location, set_location
+from src.services.metrics import collect
 from src.services.residence import prepare_move
 from src.services.settings import SEE, get_see, get_settings, set_see
 from src.services.trip_parse import MAX_AHEAD_DAYS, check_dates, format_dates
@@ -199,10 +202,30 @@ def _home_response(user_id: int) -> web.Response:
 @routes.get("/api/home")
 async def home(request: web.Request) -> web.Response:
     user_id = request["user"].id
-    if request.query.get("open"):
-        with SessionLocal.begin() as session:
-            track(session, "webapp_opened", user_id)
-    return _home_response(user_id)
+    with SessionLocal.begin() as session:  # настройки могут создаться при чтении
+        data = _home(session, user_id)
+        if request.query.get("open"):
+            track(session, "webapp_opened", user_id, {"found": len(data["pins"])})
+    return web.json_response(data)
+
+
+# --- Статистика, только для автора (Этап 17) ---
+
+
+def _metrics(days: int) -> dict:
+    with SessionLocal() as session:
+        return collect(session, utcnow(), days)
+
+
+@routes.get("/api/stats")
+async def stats(request: web.Request) -> web.Response:
+    if not is_author(request["user"]):
+        raise Refusal(403, "author", "Эта страница только для автора бота.")
+    days = {"7": 7, "30": 30}.get(request.query.get("days", ""), 0)
+    # В потоке: подсчёт не должен задерживать ответы бота.
+    data = await asyncio.to_thread(_metrics, days)
+    me = await request.app[BOT].me()
+    return web.json_response({**data, "bot": me.username})
 
 
 # --- Город ---

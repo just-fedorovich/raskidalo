@@ -13,6 +13,7 @@ from unittest.mock import patch
 # Первым: этот модуль подменяет DATABASE_URL до импорта src.
 from tests import (  # isort: skip
     test_contacts,
+    test_metrics,
     test_regions,
     test_return_loop,
     test_trips,
@@ -532,3 +533,12 @@ class WebappFriendsInRu(InTwoBases, test_webapp.WebappTest):
 
 class WebappMeInRu(InTwoBases, test_webapp.WebappTest):
     ru_people = {test_webapp.ANYA}
+
+
+class MetricsInTwoBases(InTwoBases, test_metrics.MetricsTest):
+    ru_people: set[int] = set()  # людей заводит сам тест
+
+    def person(self, user_id: int, *args, **kwargs) -> None:
+        super().person(user_id, *args, **kwargs)
+        if user_id in (test_metrics.BORYA, test_metrics.VIKA):
+            split.move_person(user_id, split.RU)
