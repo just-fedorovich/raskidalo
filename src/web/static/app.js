@@ -1,0 +1,510 @@
+'use strict';
+(() => {
+  const tg = window.Telegram && window.Telegram.WebApp;
+  const root = document.getElementById('app');
+  const can = (version) => Boolean(tg && tg.isVersionAtLeast && tg.isVersionAtLeast(version));
+
+  // --- Мелочи ---
+
+  /* Весь текст ставится через textContent: имена и города пишут люди. */
+  const el = (tag, props = {}, ...children) => {
+    const node = document.createElement(tag);
+    for (const [key, value] of Object.entries(props)) {
+      if (value == null || value === false) continue;
+      if (key.startsWith('on')) node.addEventListener(key.slice(2), value);
+      else if (key === 'class') node.className = value;
+      else node.setAttribute(key, value === true ? '' : value);
+    }
+    node.append(...children.flat(3).filter((c) => c != null && c !== false));
+    return node;
+  };
+  const icon = (d, size = 22) => {
+    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    const attrs = {viewBox: '0 0 24 24', width: size, height: size, fill: 'none', stroke: 'currentColor',
+      'stroke-width': 2, 'stroke-linecap': 'round', 'stroke-linejoin': 'round', 'aria-hidden': 'true'};
+    for (const key in attrs) svg.setAttribute(key, attrs[key]);
+    const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+    path.setAttribute('d', d);
+    svg.append(path);
+    return svg;
+  };
+  const GEAR = 'M4 7h9M19 7h1M4 17h1M11 17h9M13 7a3 3 0 1 0 6 0a3 3 0 1 0-6 0M5 17a3 3 0 1 0 6 0a3 3 0 1 0-6 0';
+  const BACK = 'M15 5l-7 7 7 7';
+  const TALK = 'M5 5h14a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1h-8l-5 4v-4H5a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1z';
+
+  const plural = (n, one, few, many) => {
+    const a = n % 10, b = n % 100;
+    return a === 1 && b !== 11 ? one : a >= 2 && a <= 4 && (b < 12 || b > 14) ? few : many;
+  };
+  const count = (n, ...forms) => `${n} ${plural(n, ...forms)}`;
+  const initial = (name) => ([...name][0] || '?').toUpperCase();
+  const shortDate = (iso) => `${iso.slice(8)}.${iso.slice(5, 7)}`;
+  const addDays = (iso, days) => {
+    const d = new Date(iso + 'T00:00:00Z');
+    d.setUTCDate(d.getUTCDate() + days);
+    return d.toISOString().slice(0, 10);
+  };
+
+  let toastTimer;
+  const toast = (text) => {
+    const box = document.getElementById('toast');
+    box.textContent = text;
+    box.classList.add('show');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => box.classList.remove('show'), 3500);
+  };
+  const buzz = (kind) => {
+    if (!can('6.1')) return;
+    if (kind) tg.HapticFeedback.notificationOccurred(kind);
+    else tg.HapticFeedback.selectionChanged();
+  };
+
+  // --- Данные ---
+
+  class Failure extends Error {
+    constructor(code, text) { super(text); this.code = code; }
+  }
+  const api = async (method, path, body) => {
+    let response, data;
+    try {
+      response = await fetch('/api/' + path, {
+        method,
+        headers: {Authorization: 'tma ' + (tg ? tg.initData : ''), 'Content-Type': 'application/json'},
+        body: body ? JSON.stringify(body) : undefined,
+      });
+      data = await response.json();
+    } catch (error) {
+      throw new Failure('network', 'Нет связи. Проверь интернет и попробуй ещё раз.');
+    }
+    if (!response.ok) throw new Failure(data.error, data.text);
+    return data;
+  };
+  /* Нажатие с запросом: кнопка ждёт ответа, ошибка видна человеку. */
+  const act = (work) => async (event) => {
+    const button = event && event.currentTarget;
+    if (button) {
+      if (button.disabled) return;
+      button.disabled = true;
+    }
+    try {
+      await work();
+    } catch (error) {
+      if (!(error instanceof Failure)) throw error;
+      buzz('error');
+      toast(error.message);
+    } finally {
+      if (button) button.disabled = false;
+    }
+  };
+
+  // --- Переходы ---
+
+  let home = null;      // ответ /api/home
+  let map = null;
+  const stack = [];
+  const nativeBack = can('6.1');
+
+  const show = (nodes, extra = '') => {
+    if (map) { map.destroy(); map = null; }
+    root.className = `screen ${nativeBack ? 'no-back' : ''} ${extra}`;
+    root.replaceChildren(...nodes);
+    if (nativeBack) tg.BackButton[stack.length > 1 ? 'show' : 'hide']();
+  };
+  const draw = () => { const [screen, ...args] = stack[stack.length - 1]; screen(...args); };
+  const go = (screen, ...args) => { stack.push([screen, ...args]); draw(); };
+  const back = () => { if (stack.length > 1) stack.pop(); draw(); };
+  const goHome = () => { stack.length = 0; go(homeScreen); };
+  const backButton = () => el('button', {class: 'icon back', 'aria-label': 'Назад', onclick: back}, icon(BACK));
+  const bar = (text) => el('header', {class: 'bar'}, backButton(), el('span', {}, text));
+  const btn = (text, kind, onclick, props = {}) => el('button', {class: `btn ${kind}`, onclick, ...props}, text);
+
+  // --- Друзья и ссылки ---
+
+  const write = (person) => {
+    if (!person.username) {
+      toast(`У друга нет @username, открой ваш чат в Telegram: ${person.name}`);
+      return;
+    }
+    const url = `https://t.me/${encodeURIComponent(person.username)}`;
+    if (tg) tg.openTelegramLink(url); else window.open(url);
+  };
+  const invite = act(async () => {
+    const {share} = await api('POST', 'invite');
+    tg.openTelegramLink(share);
+  });
+  const personCard = (p) => el('button', {class: 'person', 'aria-label': `Написать: ${p.name}`, onclick: () => write(p)},
+    el('b', {}, p.name, p.username && icon(TALK, 20)),
+    el('span', {}, p.ago ? `обновлено ${p.ago}` : 'город скрыт'));
+
+  // --- Главная ---
+
+  let picked = null; // ключ выбранной булавки, живёт между перерисовками
+  const keyOf = (pin) => pin.id ? `c${pin.id}` : `x${pin.country}`;
+
+  const places = () => {
+    const pins = home.pins.map((p) => ({...p, me: false}));
+    if (home.city) {
+      const same = pins.find((p) => p.id === home.city.id);
+      if (same) same.me = true;
+      else pins.unshift({...home.city, people: [], me: true});
+    }
+    return pins;
+  };
+  const pinView = (p) => {
+    const n = p.people.length;
+    const others = n ? `, ещё ${count(n, 'свой', 'своих', 'своих')}` : '';
+    return {
+      lat: p.lat, lon: p.lon, me: p.me, loose: !p.id,
+      text: p.me ? (n ? `+${n}` : 'ты') : n > 1 ? String(n) : initial(p.people[0].name),
+      label: p.me ? (n ? `ты и ещё ${n}` : p.name) : p.id ? p.name : `где-то: ${p.country}`,
+      aria: p.me ? `${p.name}: ты${others}` : `${p.name || p.country}: ${p.people.map((x) => x.name).join(', ')}`,
+    };
+  };
+
+  const headline = (pins) => {
+    if (!home.friends) return ['На карте', el('br'), home.city ? 'пока только ты' : 'пока никого'];
+    const cities = pins.filter((p) => p.id).length;
+    return [`${home.friends} ${plural(home.friends, 'свой', 'своих', 'своих')}`, cities > 0 && [',', el('br')],
+      cities > 0 && count(cities, 'город', 'города', 'городов')];
+  };
+
+  const requestSheet = (request) => {
+    const answer = (action) => act(async () => {
+      home = await api('POST', `requests/${request.id}`, {action});
+      if (action === 'accept') {
+        buzz('success');
+        const pin = home.pins.find((p) => p.people.some((x) => x.name === request.name && x.username === request.username));
+        picked = pin ? keyOf(pin) : null;
+        toast(`Теперь вы друзья: ${request.name}`);
+      }
+      draw();
+    });
+    const rest = home.requests.length - 1;
+    return [
+      el('h2', {}, `${request.name} уже стучится`),
+      el('p', {class: 'note'}, 'Примешь, и вы увидите города друг друга. До этого город не видит никто из вас.',
+        request.username && ` Это @${request.username}.`, rest > 0 && ` И ещё ${count(rest, 'заявка', 'заявки', 'заявок')}.`),
+      el('div', {class: 'push'},
+        btn('Принять', 'red', answer('accept')),
+        el('div', {class: 'row'},
+          btn('Отклонить', 'plain small', answer('decline')),
+          btn('Больше не показывать', 'plain small', answer('block')))),
+    ];
+  };
+
+  const emptySheet = () => [
+    el('h2', {}, 'Воткни первую булавку'),
+    el('p', {class: 'note'}, 'Скинь ссылку в чат, где сидят свои. Кто откроет её и нажмёт Start, попросится к тебе на карту.'),
+    el('div', {class: 'push'},
+      btn('Позвать своих', 'red', invite),
+      btn('Добавить по @username', 'plain', () => go(friendScreen))),
+  ];
+
+  const citySheet = () => [
+    el('h2', {}, 'Где ты сейчас?'),
+    el('p', {class: 'note'}, 'Город нужен, чтобы воткнуть твою булавку. Точный адрес не спросим.'),
+    el('div', {class: 'push'}, btn('Указать город', 'red', () => go(cityScreen))),
+  ];
+
+  const placeSheet = (pin) => {
+    const people = pin.people.length > 0;
+    const old = pin.me && /(\d+) дн назад/.exec(home.ago || '');
+    return [
+      el('div', {class: 'title'},
+        el('h2', {}, pin.name || pin.country),
+        pin.me ? el('button', {class: 'link', onclick: () => go(cityScreen)}, 'ты здесь, сменить')
+          : el('span', {class: 'muted'}, pin.id ? pin.country : 'город скрыт')),
+      old && Number(old[1]) >= 14 && el('div', {class: 'row'}, btn(`Отмечено ${home.ago}. Я всё ещё здесь`, 'paper small', act(async () => {
+        home = await api('POST', 'city/confirm', {city_id: home.city.id});
+        buzz('success');
+        toast('Отметил, город свежий');
+        draw();
+      }))),
+      people ? el('div', {class: 'people'}, pin.people.map(personCard))
+        : el('p', {class: 'note'}, 'Своих здесь пока не видно.',
+          home.hidden > 0 && ` ${count(home.hidden, 'друг не показывает', 'друга не показывают', 'друзей не показывают')}, где ${home.hidden === 1 ? 'он' : 'они'}.`),
+      el('div', {class: 'row'},
+        btn(home.trips.length ? 'Мои поездки' : 'Еду в город', 'red', () => go(home.trips.length ? tripsScreen : newTripScreen)),
+        btn('Позвать друга', '', () => go(friendScreen))),
+    ];
+  };
+
+  const homeScreen = () => {
+    const pins = places();
+    let index = pins.findIndex((p) => keyOf(p) === picked);
+    if (index < 0) index = pins.findIndex((p) => p.me);
+    if (index < 0) index = 0;
+    const box = el('div', {role: 'group', 'aria-label': 'Карта: где сейчас друзья'});
+    const sheet = el('section', {class: 'sheet'});
+    const fill = () => sheet.replaceChildren(...(
+      home.requests.length ? requestSheet(home.requests[0])
+        : !home.city ? citySheet()
+          : !home.friends ? emptySheet()
+            : placeSheet(pins[index])).filter(Boolean));
+    fill();
+    show([
+      el('header', {class: 'top'}, el('h1', {}, headline(pins)),
+        el('button', {class: 'icon', 'aria-label': 'Настройки', onclick: () => go(privacyScreen)}, icon(GEAR))),
+      box, sheet]);
+    // Без единой булавки показываем карту целиком.
+    const view = pins.map(pinView);
+    map = new PinMap(box, view.length ? view : [], {
+      picked: view.length ? index : -1,
+      onPick: (i) => {
+        index = i;
+        picked = keyOf(pins[i]);
+        buzz();
+        map.pick(i);
+        if (!home.requests.length && home.friends && home.city) fill();
+      },
+    });
+  };
+
+  // --- Выбор города: свой и для поездки ---
+
+  const cityPicker = (label, onChoose) => {
+    const list = el('div', {class: 'list'});
+    let timer, last = '';
+    const search = async (text) => {
+      last = text;
+      if (text.length < 2) { list.replaceChildren(); return; }
+      try {
+        const {cities} = await api('POST', 'cities', {q: text});
+        if (last !== text) return; // пришёл ответ на старый запрос
+        list.replaceChildren(...cities.map((c) => el('button', {type: 'button', onclick: (e) => onChoose(c, e)},
+          el('span', {}, c.name), el('span', {class: 'muted'}, c.country))));
+        if (!cities.length) list.replaceChildren(el('p', {class: 'note'}, 'Не нашёл такого города. Попробуй по-английски.'));
+      } catch (error) {
+        toast(error.message);
+      }
+    };
+    const input = el('input', {type: 'text', autocomplete: 'off', autocapitalize: 'words', enterkeyhint: 'search',
+      maxlength: 60, placeholder: 'Например, Хайфа',
+      oninput: () => { clearTimeout(timer); timer = setTimeout(() => search(input.value.trim()), 250); }});
+    return {input, list, field: el('label', {class: 'field'}, el('span', {}, label), input)};
+  };
+
+  const cityScreen = () => {
+    const {input, list, field} = cityPicker('твой город', (city, event) => act(async () => {
+      home = await api('POST', 'city', {city_id: city.id});
+      picked = null;
+      buzz('success');
+      toast(`Булавка в городе ${city.name}`);
+      goHome();
+    })(event));
+    show([bar('Моя булавка'), el('section', {class: 'sheet fill'},
+      el('h2', {}, 'Где ты сейчас?'), field, list)]);
+    input.focus();
+  };
+
+  // --- Позвать друга ---
+
+  const friendScreen = () => {
+    const input = el('input', {type: 'text', autocomplete: 'off', autocapitalize: 'none', spellcheck: 'false',
+      maxlength: 40, placeholder: '@username', enterkeyhint: 'send'});
+    const send = act(async () => {
+      const username = input.value.trim();
+      if (username.replace('@', '').length < 3) { toast('Напиши @username друга'); return; }
+      const {result, text} = await api('POST', 'friends', {username});
+      buzz(result === 'sent' || result === 'auto_mutual' ? 'success' : 'warning');
+      toast(text);
+      input.value = '';
+      if (result === 'auto_mutual') { home = await api('GET', 'home'); goHome(); }
+    });
+    const form = el('form', {onsubmit: (e) => { e.preventDefault(); send(); }, class: 'push'},
+      el('label', {class: 'field'}, el('span', {}, 'или по имени в Telegram'), input),
+      el('button', {class: 'btn', type: 'submit'}, 'Отправить заявку'));
+    show([bar('Позвать друга'), el('section', {class: 'sheet fill'},
+      el('h2', {}, 'Кого ещё раскидало?'),
+      el('p', {class: 'note'}, 'Скинь ссылку в чат, где сидят свои. Кто откроет её и нажмёт Start, попросится к тебе на карту.'),
+      btn('Отправить ссылку', 'red', invite), form)]);
+  };
+
+  // --- Поездки ---
+
+  const tripsScreen = () => show([bar('Мои поездки'), el('section', {class: 'sheet fill'},
+    el('h2', {}, 'Куда едешь'),
+    el('div', {class: 'list'}, home.trips.map((t) => el('button', {
+      onclick: act(async () => go(tripScreen, await api('GET', `trips/${t.id}`)))},
+    el('span', {}, t.city), el('span', {class: 'muted'}, t.dates)))),
+    el('div', {class: 'push'}, btn('Ещё одна поездка', 'red', () => go(newTripScreen))))]);
+
+  const newTripScreen = () => {
+    let city = null;
+    const picker = cityPicker('город', (chosen) => {
+      city = chosen;
+      picker.input.value = chosen.name;
+      picker.list.replaceChildren();
+      picker.input.blur();
+      buzz();
+    });
+    picker.input.addEventListener('input', () => { city = null; });
+    const end = addDays(home.today, home.ahead_days);
+    const first = el('input', {type: 'date', min: home.today, max: end, value: addDays(home.today, 7)});
+    const last = el('input', {type: 'date', min: home.today, max: addDays(end, 180), value: addDays(home.today, 9)});
+    first.addEventListener('change', () => { if (first.value && last.value < first.value) last.value = first.value; });
+    const create = act(async () => {
+      if (!city) { toast('Выбери город из списка'); picker.input.focus(); return; }
+      const ticket = await api('POST', 'trips', {city_id: city.id, first: first.value, last: last.value});
+      buzz('success');
+      home = await api('GET', 'home');
+      stack.length = 0;
+      stack.push([homeScreen]);
+      go(tripScreen, ticket);
+    });
+    show([bar('Еду в город'), el('section', {class: 'sheet fill'},
+      el('h2', {}, 'Куда и когда?'),
+      picker.field, picker.list,
+      el('div', {class: 'dates'},
+        el('label', {class: 'field'}, el('span', {}, 'туда'), first),
+        el('label', {class: 'field'}, el('span', {}, 'обратно'), last)),
+      el('p', {class: 'muted'}, 'Поездку увидят только взаимные друзья и только в пределах твоей приватности.'),
+      el('div', {class: 'push'}, btn('Кто там из своих?', 'red', create)))]);
+  };
+
+  const folk = (p) => el('button', {class: `folk ${p.badge === 'едет тоже' ? 'hot' : ''}`,
+    'aria-label': `Написать: ${p.name}`, onclick: () => write(p)},
+  el('span', {}, el('b', {}, p.name), ' ', el('small', {}, p.detail)), el('i', {}, p.badge));
+
+  const tripScreen = (t) => {
+    const fact = (name, value) => el('div', {}, el('small', {}, name), el('span', {class: 'big'}, value));
+    const title = el('h1', {}, t.to);
+    // Длинное слово не переносим: «Санкт-Петербург» должен влезть целиком.
+    const longest = Math.max(...t.to.split(/[\s-]/).map((w) => w.length));
+    title.style.fontSize = `${Math.min(50, Math.floor(360 / longest))}px`;
+    let people;
+    if (t.people.length) {
+      people = [el('h2', {}, 'Там будут свои'), t.people.map(folk)];
+    } else if (t.nearest) {
+      people = [el('h2', {}, 'В этом городе своих не видно'), folk(t.nearest)];
+    } else {
+      people = [el('h2', {}, t.friends ? 'Своих там пока не видно' : 'Своих пока нет'),
+        el('p', {class: 'note'}, t.friends ? 'Появится кто-то рядом, бот напишет.' : 'Перешли билет в чат, и свои подтянутся.')];
+    }
+    const tell = act(async () => {
+      const {sent, total} = await api('POST', `trips/${t.id}/tell`);
+      buzz('success');
+      toast(sent === total ? `Сказал своим: ${sent}` : `Сказал своим: ${sent} из ${total}`);
+      Object.assign(t, {told: true, can_tell: false});
+      draw();
+    });
+    const share = act(async () => {
+      const {prepared_id: id} = await api('POST', `trips/${t.id}/share`);
+      if (id && can('8.0')) tg.shareMessage(id);
+      else toast('Билет лежит в чате с ботом, перешли его своим');
+    });
+    let sure = false;
+    const drop = el('button', {class: 'drop', onclick: (event) => {
+      if (!sure) { sure = true; drop.textContent = 'Точно отменить?'; return; }
+      act(async () => {
+        home = await api('DELETE', `trips/${t.id}`);
+        toast(t.told ? 'Отменил. Друзьям скажи сам, я не пишу' : 'Поездка отменена');
+        goHome();
+      })(event);
+    }}, 'Отменить поездку');
+    show([bar('Твоя поездка'), el('div', {class: 'trip'},
+      el('article', {class: 'ticket'},
+        el('div', {class: 'stub'},
+          el('div', {class: 'brand'}, el('b', {}, 'RASKIDALO'), el('small', {}, 'билет к своим')),
+          t.from && [el('small', {}, 'откуда'), el('div', {class: 'big from'}, t.from)],
+          el('small', {}, 'куда'), title,
+          el('div', {class: 'facts'},
+            fact('когда', t.first === t.last ? shortDate(t.first)
+              : t.first.slice(5, 7) === t.last.slice(5, 7) ? `${t.first.slice(8)}–${shortDate(t.last)}`
+                : `${shortDate(t.first)}–${shortDate(t.last)}`),
+            fact('дней', String(t.days)),
+            t.km != null && fact('ради своих', `${t.km.toLocaleString('ru-RU')} км`))),
+        el('div', {class: 'tear', 'aria-hidden': 'true'}),
+        el('div', {class: 'folks'}, people)),
+      t.hidden && el('p', {class: 'muted', style: 'color:#fff'}, 'Поездку сейчас никто не видит: так настроена приватность.'),
+      el('div', {class: 'two'},
+        (t.can_tell || t.told) && btn(t.told ? 'Уже сказал' : 'Сказать им', '', tell, {disabled: t.told}),
+        btn('Переслать билет', 'white', share)),
+      drop)]);
+  };
+
+  // --- Приватность ---
+
+  const privacyScreen = () => {
+    const s = home.settings;
+    const set = (field, value) => act(async () => {
+      s[field] = value; // сразу, чтобы переключатель не залипал
+      draw();
+      buzz();
+      try {
+        Object.assign(s, await api('POST', 'settings', {[field]: value}));
+      } catch (error) {
+        home = await api('GET', 'home').catch(() => home);
+        draw();
+        throw error;
+      }
+    });
+    const hidden = s.invisible_mode || s.see === 'none';
+    const seen = !home.city ? 'Город ещё не указан'
+      : hidden ? 'Друзья не видят, где ты'
+        : s.see === 'country' ? `Друзья видят: ${home.city.country}, город скрыт`
+          : `Друзья видят: ${home.city.name}, ${home.city.country}`;
+    const toggle = (field, title, hint) => el('button', {class: 'switch', role: 'switch', 'aria-checked': String(s[field]),
+      onclick: set(field, !s[field])},
+    el('span', {}, el('b', {}, title), el('small', {}, hint)), el('i'));
+    const box = el('div', {role: 'img', 'aria-label': seen});
+    const scroll = root.querySelector('.sheet.tall');
+    const offset = scroll ? scroll.scrollTop : 0;
+    const sheet = el('section', {class: 'sheet tall'},
+      el('h1', {style: 'font-size:22px'}, 'Что видят друзья'),
+      el('div', {class: 'tabs'}, [['city', 'Город'], ['country', 'Страна'], ['none', 'Ничего']].map(([value, text]) =>
+        el('button', {'aria-pressed': String(s.see === value), onclick: set('see', value)}, text))),
+      el('p', {class: 'muted'}, 'Точный адрес не видит никто. Мы его и сами не знаем.'),
+      el('div', {},
+        toggle('invisible_mode', 'Невидимка', 'вытащить булавку, пока не передумаешь'),
+        toggle('notify_nearby', 'Друг в моём городе', 'сообщать нам обоим'),
+        toggle('ask_city', 'Спрашивать, где я', 'раз в месяц, без фанатизма'),
+        toggle('findable', 'Меня можно найти', 'по @username и в контактах Telegram')));
+    show([el('div', {class: 'preview'}, backButton(), el('div', {class: 'seen'}, seen), box), sheet]);
+    sheet.scrollTop = offset;
+    if (home.city) {
+      map = new PinMap(box, [{...home.city, me: true, loose: s.see === 'country', text: 'ты', label: ''}], {still: true, near: 14, top: 70});
+      if (hidden) box.querySelectorAll('.pin,.needles').forEach((n) => { n.style.display = 'none'; });
+      box.querySelectorAll('.pin').forEach((n) => { n.tabIndex = -1; });
+      box.querySelectorAll('.label').forEach((n) => n.remove());
+    }
+  };
+
+  // --- Запуск ---
+
+  const stop = (title, text, button, onclick) => show([el('header', {class: 'top'}, el('h1', {}, 'Раскидало')),
+    el('section', {class: 'sheet fill'}, el('h2', {}, title), el('p', {class: 'note'}, text),
+      button && el('div', {class: 'push'}, btn(button, 'red', onclick)))]);
+
+  const load = async () => {
+    try {
+      home = await api('GET', 'home?open=1');
+      goHome();
+    } catch (error) {
+      if (!(error instanceof Failure)) throw error;
+      if (error.code === 'start') stop('Сначала нажми Start', 'Закрой карту и нажми Start в чате с ботом. Потом возвращайся.', 'Закрыть', () => tg.close());
+      else if (error.code === 'auth') stop('Карта живёт в Telegram', 'Открой её кнопкой «Карта» в чате с ботом.');
+      else stop('Не получилось', error.message, 'Попробовать ещё раз', load);
+    }
+  };
+
+  if (tg) {
+    tg.ready();
+    tg.expand();
+    if (can('6.1')) {
+      tg.BackButton.onClick(back);
+      tg.setHeaderColor('#E4261C');
+      tg.setBackgroundColor('#E4261C');
+    }
+    if (can('7.7')) tg.disableVerticalSwipes(); // иначе карта закрывается, когда её тянут вниз
+    if (can('7.10')) tg.setBottomBarColor('#FFFFFF');
+  }
+  // Вернулся в карту спустя время: на главной освежаем данные.
+  let left = Date.now();
+  document.addEventListener('visibilitychange', async () => {
+    if (document.hidden) { left = Date.now(); return; }
+    if (!home || stack.length !== 1 || Date.now() - left < 60000) return;
+    try { home = await api('GET', 'home'); if (stack.length === 1) draw(); } catch (error) { /* останется прежняя карта */ }
+  });
+  load();
+})();

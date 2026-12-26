@@ -305,9 +305,8 @@ async def my_friends(callback: CallbackQuery) -> None:
     await callback.answer()
 
 
-async def _accept(callback: CallbackQuery, from_id: int) -> str | None:
+async def accept_and_tell(bot: Bot, me: TgUser, from_id: int) -> str | None:
     """Принять заявку и сообщить отправителю. None — заявки уже нет."""
-    me = callback.from_user
     with SessionLocal.begin() as session:
         if not accept_request(session, me.id, from_id):
             return None
@@ -317,14 +316,14 @@ async def _accept(callback: CallbackQuery, from_id: int) -> str | None:
         my_line = new_friend_line(session, me.id, from_id)
         their_line = new_friend_line(session, from_id, me.id)
     label = _display(me.first_name, me.username)
-    await notify(callback.bot, from_id, f"🤝 Вы с {label} теперь друзья!{their_line}")
+    await notify(bot, from_id, f"🤝 Вы с {label} теперь друзья!{their_line}")
     return my_line
 
 
 @router.callback_query(F.data.startswith("fr_accept:"))
 async def cb_accept(callback: CallbackQuery) -> None:
     from_id = int((callback.data or "fr_accept:0").split(":", 1)[1])
-    my_line = await _accept(callback, from_id)
+    my_line = await accept_and_tell(callback.bot, callback.from_user, from_id)
     if my_line is None:
         await callback.answer("Заявка уже неактуальна.", show_alert=True)
         return
@@ -341,7 +340,10 @@ async def cb_accept_all(callback: CallbackQuery) -> None:
     with SessionLocal() as session:
         waiting = incoming_before(session, callback.from_user.id, moment)
     await callback.answer()
-    lines = [await _accept(callback, from_id) for from_id in waiting]
+    lines = [
+        await accept_and_tell(callback.bot, callback.from_user, from_id)
+        for from_id in waiting
+    ]
     accepted = [line for line in lines if line is not None]
     if callback.message is None:
         return

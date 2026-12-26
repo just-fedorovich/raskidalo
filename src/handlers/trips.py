@@ -8,7 +8,7 @@ import asyncio
 from datetime import date, timedelta
 from urllib.parse import quote
 
-from aiogram import F, Router
+from aiogram import Bot, F, Router
 from aiogram.exceptions import TelegramBadRequest
 from aiogram.filters import StateFilter
 from aiogram.fsm.context import FSMContext
@@ -497,23 +497,33 @@ async def show_trip(callback: CallbackQuery, state: FSMContext) -> None:
         await _show(callback.message, callback.from_user.id, _id(callback))
 
 
-@router.callback_query(F.data.startswith("trip_share:"))
-async def share_trip(callback: CallbackQuery) -> None:
-    """Чистый билет: без имён друзей, с личной ссылкой."""
-    user_id = callback.from_user.id
+async def clean_ticket(
+    bot: Bot, user_id: int, trip_id: int
+) -> tuple[BufferedInputFile, str, str] | None:
+    """Билет для пересылки: без имён друзей. (картинка, текст, личная ссылка)."""
     with SessionLocal.begin() as session:
-        trip = own_trip(session, user_id, _id(callback))
-        if trip is None or callback.message is None:
-            await callback.answer("Этой поездки уже нет.", show_alert=True)
-            return
+        trip = own_trip(session, user_id, trip_id)
+        if trip is None:
+            return None
         token = get_or_create_token(session, user_id)
         track(session, "trip_shared", user_id)
         short = _short(session, trip)
         ticket = _ticket_args(session, trip)
-    await callback.answer()
-    picture = await _picture(ticket)
-    link = await create_start_link(callback.bot, token)
+    link = await create_start_link(bot, token)
     text = f"Еду: {short}. Кто из своих будет рядом? Жми ссылку, потом Start — сверимся."
+    return await _picture(ticket), text, link
+
+
+@router.callback_query(F.data.startswith("trip_share:"))
+async def share_trip(callback: CallbackQuery) -> None:
+    ticket = None
+    if callback.message is not None:
+        ticket = await clean_ticket(callback.bot, callback.from_user.id, _id(callback))
+    if ticket is None:
+        await callback.answer("Этой поездки уже нет.", show_alert=True)
+        return
+    await callback.answer()
+    picture, text, link = ticket
     share_url = (
         f"https://t.me/share/url?url={quote(link, safe='')}&text={quote(text, safe='')}"
     )
@@ -529,33 +539,53 @@ async def share_trip(callback: CallbackQuery) -> None:
 # --- Договориться о встрече ---
 
 
+TELL_REFUSALS = {
+    "gone": "Этой поездки уже нет.",
+    "already": "Уже сказал 🙂",
+    "nobody": "Сейчас там никого из своих не видно.",
+}
+
+
+def take_announcement(
+    session: Session, user_id: int, trip_id: int
+) -> tuple[str, list[int], str, InlineKeyboardMarkup | None]:
+    """«Сказать им, что еду»: (итог, кому, текст, кнопки).
+
+    Итог — ok или ключ TELL_REFUSALS. При ok поездка уже отмечена как
+    объявленная, второй раз друзей не побеспокоим.
+    """
+    trip = own_trip(session, user_id, trip_id)
+    if trip is None:
+        return "gone", [], "", None
+    if trip.announced_at_utc is not None:
+        return "already", [], "", None
+    targets = announce_targets(session, trip)
+    if not targets:
+        return "nobody", [], "", None
+    trip.announced_at_utc = utcnow()
+    me = session.get(User, user_id)
+    city = session.get(City, trip.city_id)
+    text = (
+        f"✈️ {_name(me)} едет к тебе: {city_label(session, city)}, "
+        f"{format_dates(trip.date_from, trip.date_to)}.\n\nУвидитесь?"
+    )
+    kb = _kb([_button("👋 Давай увидимся", f"trip_meet:{trip.id}")])
+    track(session, "trip_announced", user_id, {"count": len(targets)})
+    return "ok", targets, text, kb
+
+
 @router.callback_query(F.data.startswith("trip_tell:"))
 async def tell_friends(callback: CallbackQuery) -> None:
     from src.jobs import notify  # jobs импортирует тексты отсюда
 
     user_id = callback.from_user.id
     with SessionLocal.begin() as session:
-        trip = own_trip(session, user_id, _id(callback))
-        if trip is None:
-            await callback.answer("Этой поездки уже нет.", show_alert=True)
-            return
-        if trip.announced_at_utc is not None:
-            await callback.answer("Уже сказал 🙂")
-            return
-        targets = announce_targets(session, trip)
-        if not targets:
-            await callback.answer("Сейчас там никого из своих не видно.", show_alert=True)
-            return
-        trip.announced_at_utc = utcnow()
-        me = session.get(User, user_id)
-        city = session.get(City, trip.city_id)
-        text = (
-            f"✈️ {_name(me)} едет к тебе: {city_label(session, city)}, "
-            f"{format_dates(trip.date_from, trip.date_to)}.\n\nУвидитесь?"
-        )
-        kb = _kb([_button("👋 Давай увидимся", f"trip_meet:{trip.id}")])
-        track(session, "trip_announced", user_id, {"count": len(targets)})
-        new_kb = _trip_kb(session, trip)
+        result, targets, text, kb = take_announcement(session, user_id, _id(callback))
+        if result == "ok":
+            new_kb = _trip_kb(session, own_trip(session, user_id, _id(callback)))
+    if result != "ok":
+        await callback.answer(TELL_REFUSALS[result], show_alert=result != "already")
+        return
     await callback.answer()
     sent = sum([await notify(callback.bot, target, text, kb) for target in targets])
     if callback.message is not None:

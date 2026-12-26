@@ -23,6 +23,10 @@ RU_DATABASE_URL = os.getenv("RU_DATABASE_URL", "")
 # on — разделить базу при следующем запуске, undo — соединить обратно.
 SPLIT_REGIONS = os.getenv("SPLIT_REGIONS", "").strip().lower()
 
+# Webapp (Этап 15): публичный адрес, https://… Пусто — webapp выключен целиком.
+WEBAPP_URL = os.getenv("WEBAPP_URL", "").strip().rstrip("/")
+PORT = int(os.getenv("PORT", "") or 8080)
+
 # Хранилище копий базы (ADR-22). Заданы только на проде, на компьютере пусто.
 BACKUP_BUCKET = os.getenv("BACKUP_BUCKET", "")
 BACKUP_ENDPOINT = os.getenv("BACKUP_ENDPOINT", "")

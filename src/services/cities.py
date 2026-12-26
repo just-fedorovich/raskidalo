@@ -22,6 +22,7 @@ _coords: list[tuple[int, float, float]] | None = None
 # Население крупных городов (от 100 тыс.) из того же справочника GeoNames:
 # по нему Москва в выдаче стоит раньше тёзок. Ключ — City.id.
 _population: dict[int, int] | None = None
+_country_points: dict[str, int] = {}  # страна -> City.id
 POPULATION_CSV = Path(__file__).resolve().parent.parent / "data" / "city_population.csv"
 
 
@@ -114,6 +115,49 @@ def search_cities(session: Session, query: str) -> list[City]:
                 city_ids.append(city_id)
     cities = [session.get(City, city_id) for city_id in city_ids[:MAX_RESULTS]]
     return [city for city in cities if city is not None]
+
+
+def suggest_cities(session: Session, query: str) -> list[City]:
+    """Подсказки, пока человек печатает (Этап 15): крупные города первыми."""
+    q = normalize(query).replace("-", " ")
+    if len(q) < 2:
+        return []
+    ids = {ALIASES[q]} if q in ALIASES else set()
+    exact = set(_get_loose_index(session).get(q, [])) | ids
+    for name, city_ids in _get_loose_index(session).items():
+        if name.startswith(q):
+            ids.update(city_ids)
+    if not ids:
+        # Опечатки ищем только в похожем на законченное слово: это долго.
+        return search_cities(session, query) if len(q) >= 4 else []
+    # «Рим» — это Рим, а не Римини, но деревня-тёзка большой город не прячет.
+    ranked = sorted(
+        ids,
+        key=lambda i: (i in exact and population(i) > 0, population(i), i in exact),
+        reverse=True,
+    )[:MAX_RESULTS]
+    if exact and not exact & set(ranked):
+        ranked[-1] = min(exact)
+    cities = [session.get(City, city_id) for city_id in ranked]
+    return [city for city in cities if city is not None]
+
+
+def country_point(session: Session, country_code: str) -> City | None:
+    """Город ближе всего к середине страны: туда ложится булавка друга,
+    который показывает только страну. О его городе она ничего не говорит."""
+    if country_code not in _country_points:
+        cities = session.scalars(
+            select(City).where(City.country_code == country_code)
+        ).all()
+        if not cities:
+            return None
+        lat = sum(c.latitude for c in cities) / len(cities)
+        lon = sum(c.longitude for c in cities) / len(cities)
+        middle = min(
+            cities, key=lambda c: _distance_km(lat, lon, c.latitude, c.longitude)
+        )
+        _country_points[country_code] = middle.id
+    return session.get(City, _country_points[country_code])
 
 
 def nearest_cities(session: Session, latitude: float, longitude: float) -> list[City]:

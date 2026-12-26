@@ -11,7 +11,13 @@ from pathlib import Path
 from unittest.mock import patch
 
 # Первым: этот модуль подменяет DATABASE_URL до импорта src.
-from tests import test_contacts, test_regions, test_return_loop, test_trips  # isort: skip
+from tests import (  # isort: skip
+    test_contacts,
+    test_regions,
+    test_return_loop,
+    test_trips,
+    test_webapp,
+)
 from tests.test_regions import DAVID, IVAN, MAYA, NAMES, OLGA, RU  # isort: skip
 
 import unittest
@@ -518,3 +524,11 @@ class ContactsMeInRu(InTwoBases, test_contacts.ContactsTest):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class WebappFriendsInRu(InTwoBases, test_webapp.WebappTest):
+    ru_people = {test_webapp.VIKA, test_webapp.GLEB}
+
+
+class WebappMeInRu(InTwoBases, test_webapp.WebappTest):
+    ru_people = {test_webapp.ANYA}
