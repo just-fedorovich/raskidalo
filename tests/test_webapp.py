@@ -376,6 +376,23 @@ class WebappTest(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(invite["link"].startswith("https://t.me/TestBot?start="))
         self.assertTrue(invite["share"].startswith("https://t.me/share/url?url=https%3A"))
 
+    # --- Ярлык на домашнем экране ---
+
+    async def test_shortcut_needs_main_app(self) -> None:
+        """Без главного приложения ярлык открыл бы чат, а не карту: не предлагаем."""
+        self.assertIs((await self.call("GET", "/api/home?open=1"))["shortcut"], False)
+        self.bot._me = TgUser(id=7, is_bot=True, first_name="R", username="TestBot",
+                              has_main_web_app=True)
+        self.assertIs((await self.call("GET", "/api/home?open=1"))["shortcut"], True)
+
+    async def test_map_opens_when_main_app_is_unknown(self) -> None:
+        with patch.object(Bot, "me", side_effect=OSError("нет связи")), self.assertLogs(
+            "src.web.api", "WARNING"
+        ):
+            home = await self.call("GET", "/api/home?open=1")
+        self.assertIs(home["shortcut"], False)
+        self.assertTrue(home["pins"])
+
     # --- Страница и запуск ---
 
     async def test_page_and_headers(self) -> None:

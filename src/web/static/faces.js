@@ -58,6 +58,16 @@
   const scene = (w, h, ...parts) => node('svg', {class: 'scene', viewBox: `0 0 ${w} ${h}`,
     preserveAspectRatio: 'xMidYMax meet', 'aria-hidden': 'true'}, ...parts);
 
+  /* Экран телефона, где среди пустых значков стоит наш. */
+  const homescreen = () => {
+    const box = (x, y, size, fill) => node('rect', {x, y, width: size, height: size, rx: size * .26, fill});
+    const parts = [node('path', {d: 'M57 380V46a34 34 0 0 1 34-34h208a34 34 0 0 1 34 34v334', fill: '#fff', stroke: INK, 'stroke-width': 6})];
+    for (let i = 0; i < 12; i++) {
+      if (![5, 6, 9, 10].includes(i)) parts.push(box(79 + i % 4 * 61, 52 + Math.floor(i / 4) * 88, 48, '#DDF1FF'));
+    }
+    return [...parts, box(133, 132, 124, COLORS.red), pin(190, 246, 34, 'yellow', {lean: 8, look: [.6, -.6], mood: 'big'})];
+  };
+
   const confetti = () => {
     const colors = ['yellow', 'pink', 'sky', 'ink'];
     const svg = node('svg', {class: 'confetti', viewBox: '0 0 390 330', preserveAspectRatio: 'xMidYMin slice', 'aria-hidden': 'true'});
@@ -73,5 +83,5 @@
     return svg;
   };
 
-  window.Faces = {pin, ghost, head, scene, confetti, COLORS};
+  window.Faces = {pin, ghost, head, scene, homescreen, confetti, COLORS};
 })();
