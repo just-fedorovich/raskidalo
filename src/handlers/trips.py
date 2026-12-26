@@ -549,7 +549,7 @@ async def tell_friends(callback: CallbackQuery) -> None:
         me = session.get(User, user_id)
         city = session.get(City, trip.city_id)
         text = (
-            f"✈️ {_name(me)} едет к вам: {city_label(session, city)}, "
+            f"✈️ {_name(me)} едет к тебе: {city_label(session, city)}, "
             f"{format_dates(trip.date_from, trip.date_to)}.\n\nУвидитесь?"
         )
         kb = _kb([_button("👋 Давай увидимся", f"trip_meet:{trip.id}")])

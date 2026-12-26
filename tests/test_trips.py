@@ -298,7 +298,7 @@ class TripsTest(unittest.IsolatedAsyncioTestCase):
         trip_id = self.add_trip(ANYA, TBILISI)
         await self.press(ANYA, f"trip_tell:{trip_id}")
         await self.press(ANYA, f"trip_tell:{trip_id}")
-        self.assertEqual(self.said(BORYA).count("едет к вам"), 1)
+        self.assertEqual(self.said(BORYA).count("едет к тебе"), 1)
         await self.press(BORYA, f"trip_meet:{trip_id}")
         self.assertIn("Боря (@user2) хочет увидеться", self.said(ANYA))
         # Чужой с угаданным номером поездки ничего не узнаёт.
