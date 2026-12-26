@@ -36,14 +36,15 @@ def alembic(action, revision: str) -> None:
 
 
 def fill(s: Session) -> None:
-    s.add(models.Country(code="IL", name_ru="Израиль", name_en="Israel"))
-    s.flush()
-    s.add(
-        models.City(
-            id=1, country_code="IL", name_ru="Хайфа", name_en="Haifa",
-            latitude=0, longitude=0, timezone_iana="UTC",
+    for city_id, code, name in ((1, "IL", "Хайфа"), (2, "RU", "Москва")):
+        s.add(models.Country(code=code, name_ru=code, name_en=code))
+        s.flush()
+        s.add(
+            models.City(
+                id=city_id, country_code=code, name_ru=name, name_en=name,
+                latitude=0, longitude=0, timezone_iana="UTC",
+            )
         )
-    )
     for user_id, name in NAMES.items():
         s.add(
             models.User(
@@ -56,7 +57,9 @@ def fill(s: Session) -> None:
         s.add(models.VisibilitySettings(user_id=user_id))
         s.add(
             models.Location(
-                user_id=user_id, country_code="IL", city_id=1, updated_at_utc=utcnow()
+                user_id=user_id, updated_at_utc=utcnow(),
+                country_code="RU" if user_id in RU else "IL",
+                city_id=2 if user_id in RU else 1,
             )
         )
         s.add(
@@ -104,7 +107,7 @@ class RegionsTest(unittest.TestCase):
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
             paths = {side: Path(tmp) / f"{side}.sqlite" for side in ("ru", "main")}
             engines = {k: create_engine(f"sqlite:///{p.as_posix()}") for k, p in paths.items()}
-            report = split(engine, RU, engines["ru"], engines["main"])
+            report = split(engine, engines["ru"], engines["main"])
             self.assertEqual(report["users"], {"ru": 2, "main": 2, "dropped": 0})
             self.assertEqual(report["friend_links"], {"ru": 4, "main": 4, "dropped": 0})
             self.assertEqual(report["analytics_events"], {"ru": 2, "main": 3, "dropped": 1})
@@ -128,10 +131,6 @@ class RegionsTest(unittest.TestCase):
                 engines[side].dispose()
             # Две связи через границу: половинки находят друг друга по link_id.
             self.assertEqual(len(links["ru"] & links["main"]), 2)
-
-    def test_split_rejects_unknown_ids(self) -> None:
-        with self.assertRaises(ValueError):
-            split(engine, {42}, engine, engine)
 
     def test_migration_keeps_friendships_both_ways(self) -> None:
         def pairs() -> set:
