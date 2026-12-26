@@ -8,7 +8,11 @@ class Base(DeclarativeBase):
     pass
 
 
-engine = create_engine(DATABASE_URL)
+engine = create_engine(
+    DATABASE_URL,
+    # Без этого текст ошибки БД содержит имена и id людей и уходит в Sentry.
+    hide_parameters=True,
+)
 
 
 if engine.dialect.name == "sqlite":

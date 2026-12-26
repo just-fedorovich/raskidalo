@@ -14,7 +14,8 @@ from datetime import datetime, timedelta
 from sqlalchemy import select
 
 from src.db.base import SessionLocal
-from src.db.models import AnalyticsEvent, Friendship, Location, User
+from src.db.split import connect_regions
+from src.db.models import AnalyticsEvent, FriendLink, Location, User
 from src.services.analytics import anon_user_id
 from src.services.clock import utcnow
 
@@ -24,6 +25,7 @@ parser = argparse.ArgumentParser()
 parser.add_argument("--since", type=datetime.fromisoformat, default=datetime.min)
 since = parser.parse_args().since
 
+connect_regions()
 with SessionLocal() as session:
     users = set(
         session.scalars(
@@ -40,13 +42,11 @@ with SessionLocal() as session:
             )
         )
     )
-    befriended: set[int] = set()
-    for a, b in session.execute(
-        select(Friendship.user_a_id, Friendship.user_b_id).where(
-            Friendship.status == "mutual"
+    befriended = set(
+        session.scalars(
+            select(FriendLink.owner_id).where(FriendLink.status == "mutual")
         )
-    ):
-        befriended |= {a, b}
+    )
     events = session.execute(
         select(
             AnalyticsEvent.event_type,

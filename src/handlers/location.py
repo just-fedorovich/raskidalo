@@ -18,6 +18,8 @@ from src.keyboards import MAIN_MENU_KB
 from src.services.analytics import track
 from src.services.cities import city_label, nearest_cities, search_cities
 from src.services.locations import set_location
+from src.services.residence import prepare_move
+from src.services.users import update_name
 
 router = Router()
 
@@ -104,6 +106,10 @@ async def city_typed(message: Message) -> None:
 @router.callback_query(F.data.startswith("pick_city:"))
 async def city_picked(callback: CallbackQuery, state: FSMContext) -> None:
     city_id = int((callback.data or "pick_city:0").split(":", 1)[1])
+    with SessionLocal() as session:
+        city = session.get(City, city_id)
+        country_code = city.country_code if city else None
+    prepare_move(callback.from_user.id, country_code)
     with SessionLocal.begin() as session:
         city = session.get(City, city_id)
         if city is None:
@@ -111,6 +117,8 @@ async def city_picked(callback: CallbackQuery, state: FSMContext) -> None:
             nearby = None
         else:
             moved = set_location(session, callback.from_user.id, city)
+            me = callback.from_user
+            update_name(session, me.id, me.first_name, me.username)
             track(
                 session, "location_updated", callback.from_user.id, {"moved": moved}
             )

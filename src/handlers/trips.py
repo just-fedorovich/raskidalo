@@ -38,6 +38,7 @@ from src.services.clock import utcnow
 from src.services.friends import get_friendship
 from src.services.invites import get_or_create_token
 from src.services.locations import set_location
+from src.services.residence import prepare_move
 from src.services.ticket import render_ticket
 from src.services.trip_parse import (
     check_dates,
@@ -616,10 +617,18 @@ async def came_home(callback: CallbackQuery) -> None:
 async def _move(callback: CallbackQuery, home: bool) -> None:
     """Обновить город одной кнопкой: приехал или вернулся."""
     user_id = callback.from_user.id
-    with SessionLocal.begin() as session:
+
+    def destination(session):
         trip = own_trip(session, user_id, _id(callback))
         city_id = (trip.home_city_id if home else trip.city_id) if trip else None
-        city = session.get(City, city_id) if city_id else None
+        return trip, session.get(City, city_id) if city_id else None
+
+    with SessionLocal() as session:
+        _, city = destination(session)
+        country_code = city.country_code if city else None
+    prepare_move(user_id, country_code)
+    with SessionLocal.begin() as session:
+        trip, city = destination(session)
         if city is None:
             await callback.answer("Этот вопрос уже неактуален.", show_alert=True)
             return

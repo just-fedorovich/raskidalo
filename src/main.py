@@ -4,13 +4,14 @@ import sentry_sdk
 from aiogram import Bot, Dispatcher
 
 from src.config.settings import BOT_TOKEN, ENV, SENTRY_DSN
+from src.db.split import start_regions
 from src.handlers.account import router as account_router
 from src.handlers.friends import router as friends_router
 from src.handlers.invites import router as invites_router
 from src.handlers.nearby import router as nearby_router
 from src.handlers.viewing import router as viewing_router
 from src.jobs import run_jobs
-from src.middlewares import ThrottleMiddleware
+from src.middlewares import RegionMiddleware, ThrottleMiddleware
 from src.handlers.location import router as location_router
 from src.handlers.settings import router as settings_router
 from src.handlers.start import router as start_router
@@ -21,6 +22,8 @@ if SENTRY_DSN:
     sentry_sdk.init(
         dsn=SENTRY_DSN,
         environment=ENV,
+        # В локальных переменных лежат имена, города и тексты сообщений людей.
+        include_local_variables=False,
         # Ctrl+C — штатная остановка, не ошибка: в Sentry не репортим.
         ignore_errors=[KeyboardInterrupt],
         # Токен бота входит в URL Bot API — вырезаем его до отправки.
@@ -31,9 +34,11 @@ if SENTRY_DSN:
 
 
 async def main() -> None:
+    start_regions()
     bot = Bot(BOT_TOKEN)
     dp = Dispatcher()
     dp.update.middleware(ThrottleMiddleware())
+    dp.update.middleware(RegionMiddleware())
     dp.include_router(start_router)
     dp.include_router(location_router)
     dp.include_router(friends_router)

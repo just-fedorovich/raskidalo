@@ -6,6 +6,15 @@ on:
 jobs:
   checks:
     runs-on: ubuntu-latest
+    services:
+      # Вторая база для tests/test_split.py: в РФ будет PostgreSQL (ADR-23)
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: test
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd pg_isready --health-interval 5s --health-retries 10
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -16,3 +25,5 @@ jobs:
       - run: ruff check --select E9,F63,F7,F82 src scripts
       - run: python -m compileall -q src scripts
       - run: python -m unittest discover -s tests -t .
+        env:
+          RU_TEST_DATABASE_URL: postgresql://postgres:test@127.0.0.1:5432/postgres

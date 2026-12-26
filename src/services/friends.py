@@ -1,14 +1,19 @@
 ﻿"""Логика дружбы (Этап 4, ADR-12).
 
-Одна строка friendships на пару: user_a_id — кто отправил заявку,
-user_b_id — кому. status: pending (ждёт ответа) или mutual (друзья).
+На дружбу две строки friend_links с общим link_id, у каждой стороны своя
+(ADR-23). direction: out — отправил заявку, in — получил. status: pending
+(ждёт ответа) или mutual (друзья). Строки меняются и удаляются только парой.
 Отклонённая заявка удаляется — её можно отправить снова.
+
+Кто на другой стороне связи, знает только этот модуль.
 """
 
-from sqlalchemy import func, select
+import secrets
+
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.orm import Session
 
-from src.db.models import Friendship, User
+from src.db.models import FriendLink, Location, User, VisibilitySettings
 from src.services.clock import utcnow
 
 
@@ -25,10 +30,108 @@ def find_user_by_username(session: Session, username: str) -> User | None:
     )
 
 
-def get_friendship(session: Session, user_id: int, other_id: int) -> Friendship | None:
-    return session.get(Friendship, (user_id, other_id)) or session.get(
-        Friendship, (other_id, user_id)
+def _other_ids(
+    session: Session, user_id: int, status: str, direction: str | None = None
+) -> list[int]:
+    """id тех, кто на другой стороне связей user_id.
+
+    Два запроса, а не один: вторая сторона может быть в другой базе.
+    """
+    mine = select(FriendLink.link_id).where(
+        FriendLink.owner_id == user_id, FriendLink.status == status
     )
+    if direction:
+        mine = mine.where(FriendLink.direction == direction)
+    link_ids = session.scalars(mine).all()
+    if not link_ids:
+        return []
+    return list(
+        session.scalars(
+            select(FriendLink.owner_id).where(
+                FriendLink.link_id.in_(link_ids), FriendLink.owner_id != user_id
+            )
+        )
+    )
+
+
+def _people(session: Session, ids: list[int]) -> list[User]:
+    """Люди вместе с городом и настройками.
+
+    Всё берётся тремя запросами сразу: дальше session.get находит их в
+    памяти, а не ходит в базу за каждым другом отдельно.
+    """
+    if not ids:
+        return []
+    loaded = session.info.setdefault("loaded", [])  # иначе сессия их забудет
+    for model in (Location, VisibilitySettings):
+        loaded += session.scalars(select(model).where(model.user_id.in_(ids)))
+    users = session.scalars(select(User).where(User.telegram_id.in_(ids))).all()
+    loaded += users
+    return [user for user in users if user.deleted_at_utc is None]
+
+
+def friend_ids(session: Session, user_id: int) -> list[int]:
+    ids = _other_ids(session, user_id, "mutual")
+    _people(session, ids)
+    return ids
+
+
+def get_friendship(session: Session, user_id: int, other_id: int) -> FriendLink | None:
+    """Строка user_id о связи с other_id."""
+    if user_id == other_id:
+        return None  # сам себе не друг
+    theirs = session.scalars(
+        select(FriendLink.link_id).where(FriendLink.owner_id == other_id)
+    ).all()
+    if not theirs:
+        return None
+    return session.scalar(
+        select(FriendLink).where(
+            FriendLink.owner_id == user_id, FriendLink.link_id.in_(theirs)
+        )
+    )
+
+
+def add_link(
+    session: Session,
+    from_id: int,
+    to_id: int,
+    status: str = "pending",
+    source: str | None = None,
+) -> None:
+    link_id = secrets.token_hex(16)
+    now = utcnow()
+    session.add_all(
+        FriendLink(
+            link_id=link_id,
+            owner_id=owner_id,
+            direction=direction,
+            status=status,
+            source=source,
+            created_at_utc=now,
+        )
+        for owner_id, direction in ((from_id, "out"), (to_id, "in"))
+    )
+
+
+def _make_mutual(session: Session, link_id: str) -> None:
+    session.execute(
+        update(FriendLink)
+        .where(FriendLink.link_id == link_id)
+        .values(status="mutual", mutual_at_utc=utcnow())
+    )
+
+
+def _delete_link(session: Session, link_id: str) -> None:
+    session.execute(delete(FriendLink).where(FriendLink.link_id == link_id))
+
+
+def delete_links(session: Session, user_id: int) -> None:
+    """Удалить все дружбы и заявки человека, с обеих сторон (/deleteme)."""
+    links = session.scalars(
+        select(FriendLink.link_id).where(FriendLink.owner_id == user_id)
+    ).all()
+    session.execute(delete(FriendLink).where(FriendLink.link_id.in_(links)))
 
 
 def send_request(
@@ -41,90 +144,58 @@ def send_request(
         return "self"
     existing = get_friendship(session, from_id, to_id)
     if existing is None:
-        session.add(
-            Friendship(
-                user_a_id=from_id,
-                user_b_id=to_id,
-                status="pending",
-                created_at_utc=utcnow(),
-                source=source,
-            )
-        )
+        add_link(session, from_id, to_id, source=source)
         return "sent"
     if existing.status == "mutual":
         return "already_mutual"
-    if existing.user_a_id == from_id:
+    if existing.direction == "out":
         return "already_pending"
     # Встречная заявка = взаимное согласие (ADR-12).
-    existing.status = "mutual"
-    existing.mutual_at_utc = utcnow()
+    _make_mutual(session, existing.link_id)
     return "auto_mutual"
+
+
+def _awaits_answer(link: FriendLink | None) -> bool:
+    return link is not None and link.status == "pending" and link.direction == "in"
 
 
 def accept_request(session: Session, user_id: int, from_id: int) -> bool:
     """user_id принимает заявку, отправленную from_id."""
-    friendship = session.get(Friendship, (from_id, user_id))
-    if friendship is None or friendship.status != "pending":
+    friendship = get_friendship(session, user_id, from_id)
+    if not _awaits_answer(friendship):
         return False
-    friendship.status = "mutual"
-    friendship.mutual_at_utc = utcnow()
+    _make_mutual(session, friendship.link_id)
     return True
 
 
 def decline_request(session: Session, user_id: int, from_id: int) -> bool:
     """user_id отклоняет заявку от from_id: строка удаляется."""
-    friendship = session.get(Friendship, (from_id, user_id))
-    if friendship is None or friendship.status != "pending":
+    friendship = get_friendship(session, user_id, from_id)
+    if not _awaits_answer(friendship):
         return False
-    session.delete(friendship)
+    _delete_link(session, friendship.link_id)
     return True
 
 
 def incoming_requests(session: Session, user_id: int) -> list[User]:
     """Кто прислал user_id заявки, ожидающие ответа."""
-    return list(
-        session.scalars(
-            select(User)
-            .join(Friendship, Friendship.user_a_id == User.telegram_id)
-            .where(
-                Friendship.user_b_id == user_id,
-                Friendship.status == "pending",
-                User.deleted_at_utc.is_(None),
-            )
-        )
-    )
+    return _people(session, _other_ids(session, user_id, "pending", "in"))
 
 
 def list_friends(session: Session, user_id: int) -> list[User]:
     """Все взаимные друзья user_id."""
-    sent = select(Friendship.user_b_id).where(
-        Friendship.user_a_id == user_id, Friendship.status == "mutual"
-    )
-    received = select(Friendship.user_a_id).where(
-        Friendship.user_b_id == user_id, Friendship.status == "mutual"
-    )
-    ids = [*session.scalars(sent), *session.scalars(received)]
-    if not ids:
-        return []
-    return list(
-        session.scalars(
-            select(User).where(
-                User.telegram_id.in_(ids),
-                User.deleted_at_utc.is_(None),
-            )
-        )
-    )
+    return _people(session, _other_ids(session, user_id, "mutual"))
 
 
 def remove_friend(session: Session, user_id: int, other_id: int) -> bool:
     """Удалить из друзей (Этап 6, флоу 0.5.7): взаимный разрыв.
 
-    Строка дружбы удаляется совсем (hard delete, ADR-14) — повторную
+    Обе строки дружбы удаляются совсем (hard delete, ADR-14) — повторную
     заявку можно отправить снова. Вторую сторону намеренно не
     уведомляем (privacy by default).
     """
     friendship = get_friendship(session, user_id, other_id)
     if friendship is None or friendship.status != "mutual":
         return False
-    session.delete(friendship)
+    _delete_link(session, friendship.link_id)
     return True

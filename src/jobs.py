@@ -6,6 +6,7 @@
 
 import asyncio
 import logging
+from datetime import date
 
 import sentry_sdk
 from aiogram import Bot
@@ -16,11 +17,13 @@ from aiogram.exceptions import (
 )
 from aiogram.types import InlineKeyboardMarkup
 
+from src.db import split
 from src.db.base import SessionLocal
 from src.handlers.nearby import arrival_message, check_message
 from src.handlers.trips import coming_message, match_message, prompt_message
 from src.services.analytics import track
 from src.services.backup import backup_if_due
+from src.services.clock import utcnow
 from src.services.nearby import (
     LOUD_HOURS,
     local_hour,
@@ -28,6 +31,7 @@ from src.services.nearby import (
     take_city_checks,
     wants_nearby,
 )
+from src.services.residence import daily
 from src.services.trips import purge_past, take_matches, take_prompts
 
 TICK_SECONDS = 60
@@ -139,7 +143,28 @@ async def backup_database(bot: Bot) -> None:
     await asyncio.to_thread(backup_if_due)
 
 
-JOBS = [announce_arrivals, ask_cities, announce_matches, remind_trips, backup_database]
+_counted: date | None = None
+
+
+async def keep_regions(bot: Bot) -> None:
+    """Разделённая база (ADR-23): связь с РФ и раз в сутки, кто где хранится."""
+    global _counted
+    split.resume()
+    today = utcnow().date()
+    if not split.suspended() and _counted != today:
+        daily(today)
+        _counted = today
+
+
+# keep_regions первым: после сбоя остальным нужна уже проверенная база.
+JOBS = [
+    keep_regions,
+    announce_arrivals,
+    ask_cities,
+    announce_matches,
+    remind_trips,
+    backup_database,
+]
 
 
 async def run_jobs(bot: Bot) -> None:

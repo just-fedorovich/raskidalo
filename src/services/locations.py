@@ -16,6 +16,8 @@ def set_location(session: Session, telegram_id: int, city: City) -> bool:
 
     Единственное место, где меняется город. Новый город ставит в очередь
     уведомление друзьям (Этап 10), отправляет его src/jobs.py.
+    До открытия сессии вызови residence.prepare_move: первый город решает,
+    в какой базе хранить новичка.
     """
     location = session.get(Location, telegram_id)
     moved = location is not None and location.city_id != city.id

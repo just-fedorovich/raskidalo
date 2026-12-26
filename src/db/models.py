@@ -16,6 +16,10 @@ from sqlalchemy.orm import Mapped, mapped_column
 
 from src.db.base import Base
 
+# После разделения номера случайные и длинные (src/db/split.py), в PostgreSQL
+# им нужен BIGINT. В SQLite INTEGER и так вмещает 64 бита.
+RowId = BigInteger().with_variant(Integer, "sqlite")
+
 
 class User(Base):
     __tablename__ = "users"
@@ -61,14 +65,21 @@ class Location(Base):
     last_check_at_utc: Mapped[datetime | None] = mapped_column(DateTime)
 
 
-class Friendship(Base):
-    __tablename__ = "friendships"
-    user_a_id: Mapped[int] = mapped_column(
-        ForeignKey("users.telegram_id"), primary_key=True
+class FriendLink(Base):
+    """Одна сторона дружбы или заявки (ADR-23).
+
+    На дружбу две строки с общим случайным link_id, по одной у каждого.
+    Кто на другой стороне, видно только по второй строке. Поэтому базы можно
+    развести по странам: в каждой останутся строки только своих людей.
+    """
+
+    __tablename__ = "friend_links"
+    link_id: Mapped[str] = mapped_column(String(32), primary_key=True)
+    owner_id: Mapped[int] = mapped_column(
+        ForeignKey("users.telegram_id"), primary_key=True, index=True
     )
-    user_b_id: Mapped[int] = mapped_column(
-        ForeignKey("users.telegram_id"), primary_key=True
-    )
+    # out — владелец строки отправил заявку, in — получил.
+    direction: Mapped[str] = mapped_column(String(3))
     status: Mapped[str] = mapped_column(String(16), default="pending")
     source: Mapped[str | None] = mapped_column(String(16))
     created_at_utc: Mapped[datetime] = mapped_column(DateTime)
@@ -87,9 +98,36 @@ class VisibilitySettings(Base):
     ask_city: Mapped[bool] = mapped_column(Boolean, default=True, server_default=true())
 
 
+class CountryStay(Base):
+    """Отрезок времени в одной стране, без города. Не старше года.
+
+    Зачем и когда пишется: src/services/residence.py.
+    """
+
+    __tablename__ = "country_stays"
+    user_id: Mapped[int] = mapped_column(
+        ForeignKey("users.telegram_id"), primary_key=True
+    )
+    started_on: Mapped[date] = mapped_column(Date, primary_key=True)
+    # Первый день уже не там; пусто — человек там сейчас.
+    ended_on: Mapped[date | None] = mapped_column(Date)
+    country_code: Mapped[str] = mapped_column(String(2))
+
+
+class RegionPerson(Base):
+    """Кто хранится в базе РФ (ADR-23). Пусто, пока базу не разделили.
+
+    Вместо telegram_id хеш, других сведений о человеке в основной базе нет.
+    """
+
+    __tablename__ = "region_people"
+    person_hash: Mapped[str] = mapped_column(String(64), primary_key=True)
+    region: Mapped[str] = mapped_column(String(8))
+
+
 class AnalyticsEvent(Base):
     __tablename__ = "analytics_events"
-    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    id: Mapped[int] = mapped_column(RowId, primary_key=True, autoincrement=True)
     event_type: Mapped[str] = mapped_column(String(32))
     user_id_anon: Mapped[str] = mapped_column(String(64))
     payload_json: Mapped[dict | None] = mapped_column(JSON)
@@ -100,7 +138,7 @@ class Trip(Base):
     """Будущая или идущая поездка (Этап 12). Прошедшие удаляются."""
 
     __tablename__ = "trips"
-    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    id: Mapped[int] = mapped_column(RowId, primary_key=True, autoincrement=True)
     user_id: Mapped[int] = mapped_column(
         ForeignKey("users.telegram_id"), index=True
     )

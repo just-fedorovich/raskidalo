@@ -28,13 +28,14 @@ from src.db.base import SessionLocal, engine  # noqa: E402
 from src.db.models import (  # noqa: E402
     City,
     Country,
-    Friendship,
+    FriendLink,
     Location,
     User,
     VisibilitySettings,
 )
 from src.handlers import friends, location, nearby, settings, viewing  # noqa: E402
 from src.services.clock import utcnow  # noqa: E402
+from src.services.friends import add_link  # noqa: E402
 from src.services.locations import set_location  # noqa: E402
 from src.services.nearby import take_arrivals, take_city_checks  # noqa: E402
 
@@ -101,7 +102,7 @@ class ReturnLoopTest(unittest.IsolatedAsyncioTestCase):
 
     def setUp(self) -> None:
         with SessionLocal.begin() as s:
-            for model in (Friendship, VisibilitySettings, Location, User, City, Country):
+            for model in (FriendLink, VisibilitySettings, Location, User, City, Country):
                 s.query(model).delete()
         with SessionLocal.begin() as s:
             s.add_all(
@@ -133,7 +134,7 @@ class ReturnLoopTest(unittest.IsolatedAsyncioTestCase):
 
     def befriend(self, a: int, b: int, status: str = "mutual") -> None:
         with SessionLocal.begin() as s:
-            s.add(Friendship(user_a_id=a, user_b_id=b, status=status, created_at_utc=utcnow()))
+            add_link(s, a, b, status)
 
     def live_in(self, user_id: int, city_id: int, days_ago: int = 0) -> None:
         """Город, о котором друзья уже знают."""

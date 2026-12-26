@@ -6,12 +6,14 @@
 События аналитики этого человека тоже стираются (ADR-22).
 """
 
-from sqlalchemy import delete, or_
+from sqlalchemy import delete
 from sqlalchemy.orm import Session
 
-from src.db.models import Friendship, Location, User, VisibilitySettings
+from src.db.models import Location, User, VisibilitySettings
 from src.services.analytics import forget, track_deletion
 from src.services.clock import utcnow
+from src.services.friends import delete_links
+from src.services.residence import delete_user_stays
 from src.services.trips import delete_user_trips
 
 
@@ -24,15 +26,9 @@ def delete_account(session: Session, user_id: int) -> bool:
     session.execute(
         delete(VisibilitySettings).where(VisibilitySettings.user_id == user_id)
     )
-    session.execute(
-        delete(Friendship).where(
-            or_(
-                Friendship.user_a_id == user_id,
-                Friendship.user_b_id == user_id,
-            )
-        )
-    )
+    delete_links(session, user_id)
     delete_user_trips(session, user_id)
+    delete_user_stays(session, user_id)
     forget(session, user_id)
     track_deletion(session)
     user.first_name = "Удалённый аккаунт"
