@@ -89,6 +89,10 @@ for event_type, anon, payload, created_at in events:
     elif event_type == "friend_request_accepted":
         if payload.get("via") == "invite":
             accepted += 1
+        elif payload.get("via"):
+            returns[f"via_{payload['via']}"] += 1
+    elif event_type in ("roll_posted", "roll_marked"):
+        returns[event_type] += 1
 
 with_city = users & located
 with_friend = with_city & befriended
@@ -109,6 +113,10 @@ print("\nПриглашения")
 row("создали личную ссылку", invites_created)
 row("открыли чужую ссылку (люди)", len(opened))
 row("дружб заключено по ссылке", accepted)
+row("дружб из контактов Telegram", returns["via_picker"] + returns["via_contact"])
+row("перекличек начато в чатах", returns["roll_posted"])
+row("нажатий «Я тут»", returns["roll_marked"])
+row("дружб из перекличек", returns["via_chat"])
 print("\nГорода")
 row("смен города", city_changes)
 row("людей сменили город", len(city_changers))

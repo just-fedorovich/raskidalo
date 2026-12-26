@@ -28,13 +28,15 @@ def _menu(settings) -> tuple[str, InlineKeyboardMarkup]:
     invisible = "включён" if settings.invisible_mode else "выключен"
     nearby = "вкл" if settings.notify_nearby else "выкл"
     ask = "вкл" if settings.ask_city else "выкл"
+    findable = "да" if settings.findable else "нет"
     text = (
         "⚙️ Настройки\n\n"
         f"👀 Кто видит мою локацию: {level}\n"
         f"🗺 Что именно видно: {gran}\n"
         f"🕶 Режим невидимки: {invisible}\n"
         f"🔔 Сообщать, когда мы с другом окажемся в одном городе: {nearby}\n"
-        f"🗓 Раз в месяц спрашивать, там ли я ещё: {ask}\n\n"
+        f"🗓 Раз в месяц спрашивать, там ли я ещё: {ask}\n"
+        f"🔎 Меня можно найти по @username и в контактах Telegram: {findable}\n\n"
         "Нажми на пункт, чтобы переключить."
     )
     kb = InlineKeyboardMarkup(
@@ -62,6 +64,11 @@ def _menu(settings) -> tuple[str, InlineKeyboardMarkup]:
             [
                 InlineKeyboardButton(
                     text=f"🗓 Вопрос про город: {ask}", callback_data="st_ask"
+                )
+            ],
+            [
+                InlineKeyboardButton(
+                    text=f"🔎 Меня можно найти: {findable}", callback_data="st_find"
                 )
             ],
             [InlineKeyboardButton(text="⬅️ В меню", callback_data="st_back")],
@@ -122,6 +129,11 @@ async def switch_nearby(callback: CallbackQuery) -> None:
 @router.callback_query(F.data == "st_ask")
 async def switch_ask(callback: CallbackQuery) -> None:
     await _switch(callback, "ask_city")
+
+
+@router.callback_query(F.data == "st_find")
+async def switch_findable(callback: CallbackQuery) -> None:
+    await _switch(callback, "findable")
 
 
 @router.callback_query(F.data == "st_back")

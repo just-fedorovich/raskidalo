@@ -92,6 +92,20 @@ class VisibilitySettings(Base):
     invisible_mode: Mapped[bool] = mapped_column(Boolean, default=False)
     notify_nearby: Mapped[bool] = mapped_column(Boolean, default=True, server_default=true())
     ask_city: Mapped[bool] = mapped_column(Boolean, default=True, server_default=true())
+    # Этап 14: находить по @username и в списке контактов Telegram.
+    findable: Mapped[bool] = mapped_column(Boolean, default=True, server_default=true())
+
+
+class RollMark(Base):
+    """Человек сам отметился в перекличке чата (Этап 14). Живёт 30 дней."""
+
+    __tablename__ = "roll_marks"
+    # Хеш id чата: по нему нельзя узнать, какой это чат.
+    chat_key: Mapped[str] = mapped_column(String(22), primary_key=True)
+    user_id: Mapped[int] = mapped_column(
+        ForeignKey("users.telegram_id"), primary_key=True, index=True
+    )
+    created_at_utc: Mapped[datetime] = mapped_column(DateTime)
 
 
 class AnalyticsEvent(Base):

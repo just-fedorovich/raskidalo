@@ -6,11 +6,13 @@ from aiogram.types import Message
 from src.db.base import SessionLocal
 from src.db.models import City, Location
 from src.handlers.invites import OPENED_LINES, notify_inviter
+from src.handlers.rolls import show_roll
 from src.keyboards import MAIN_MENU_KB, NEW_USER_KB
 from src.services.analytics import track
 from src.services.cities import city_label
 from src.services.clock import time_ago
 from src.services.invites import open_invite
+from src.services.rolls import is_payload
 from src.services.users import register_user
 
 router = Router()
@@ -27,6 +29,9 @@ async def cmd_start(
     await state.clear()
 
     token = (command.args or "").strip()
+    roll = token if is_payload(token) else None
+    if roll:
+        token = ""
     result = None
     inviter_id = None
     with SessionLocal.begin() as session:
@@ -66,5 +71,7 @@ async def cmd_start(
     if result is not None:
         text = f"{text}\n\n{OPENED_LINES[result]}"
     await message.answer(text, reply_markup=kb)
+    if roll:
+        await show_roll(message.bot, tg_user.id, roll)
     if result is not None:
         await notify_inviter(message.bot, result, inviter_id, tg_user)

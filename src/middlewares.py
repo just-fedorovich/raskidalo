@@ -23,6 +23,10 @@ class ThrottleMiddleware(BaseMiddleware):
         event: TelegramObject,
         data: dict[str, Any],
     ) -> Any:
+        message = getattr(event, "message", None)
+        if message is not None and message.contact is not None:
+            # Несколько карточек контактов приходят разом (Этап 14).
+            return await handler(event, data)
         user = data.get("event_from_user")
         if user is not None:
             now = time.monotonic()
