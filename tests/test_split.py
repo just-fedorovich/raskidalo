@@ -6,7 +6,7 @@
 
 import os
 import tempfile
-from datetime import timedelta
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from unittest.mock import patch
 
@@ -132,7 +132,6 @@ class ButtonTest(SplitCase):
             self.assertEqual(friends.friend_ids(s, IVAN), [])
             self.assertEqual(friends.friend_ids(s, MAYA), [DAVID])
         self.assertEqual(dump(self.ru)["friend_links"], [])
-        self.assertEqual(len(dump(self.ru)["ru_stays"]), 1)
 
     def test_undo_brings_everything_back(self) -> None:
         self.split_and_start()
@@ -197,7 +196,7 @@ class ButtonTest(SplitCase):
         self.press()
         with self.ru.begin() as c:
             c.execute(text("UPDATE alembic_version SET version_num = 'f1b6d94a7c02'"))
-            for name in ("friend_links", "ru_stays", "region_people", "roll_marks"):
+            for name in ("friend_links", "country_stays", "region_people", "roll_marks"):
                 c.execute(text(f"DROP TABLE {name}"))
             c.execute(text("ALTER TABLE visibility_settings DROP COLUMN findable"))
             c.execute(text(
@@ -224,20 +223,22 @@ class MovingTest(SplitCase):
         with SessionLocal.begin() as s:
             set_location(s, user_id, s.get(models.City, city_id))
 
-    def test_city_decides_the_base(self) -> None:
-        self.go(DAVID, MOSCOW)
-        self.go(IVAN, HAIFA)
+    def move(self, user_id: int, region: str) -> None:
+        split.move_person(user_id, region)
+
+    def test_person_moves_with_everything(self) -> None:
+        self.move(DAVID, split.RU)
+        self.move(IVAN, split.MAIN)
         self.assertEqual(self.people(self.ru), {OLGA, DAVID})
         self.assertEqual(self.people(engine), {IVAN, MAYA})
         with SessionLocal() as s:
             self.assertCountEqual(friends.friend_ids(s, DAVID), [IVAN, MAYA])
-            self.assertEqual(s.get(models.Location, DAVID).city_id, MOSCOW)
             # Поездка и статистика уехали вместе с человеком.
             self.assertEqual(len(s.scalars(select(models.Trip)).all()), 4)
         self.assertNotIn(str(IVAN), repr(dump(self.ru)))
         self.assertNotIn(str(DAVID), repr(dump(engine)))
-        self.go(IVAN, MOSCOW)
-        self.go(DAVID, HAIFA)
+        self.move(IVAN, split.RU)
+        self.move(DAVID, split.MAIN)
         self.assertEqual(self.people(self.ru), RU)
 
     def test_newcomer_name_waits_for_the_city(self) -> None:
@@ -250,14 +251,8 @@ class MovingTest(SplitCase):
         self.assertIn("Newcomer", repr(dump(self.ru)))
         self.assertNotIn("Newcomer", repr(dump(engine)))
 
-    def test_forgotten_move_is_an_error(self) -> None:
-        from src.services.locations import set_location
-
-        with self.assertRaises(RuntimeError), SessionLocal.begin() as s:
-            set_location(s, DAVID, s.get(models.City, MOSCOW))
-
     def test_broken_move_keeps_a_person_in_one_base(self) -> None:
-        for person, city in ((DAVID, MOSCOW), (IVAN, HAIFA)):
+        for person, region in ((DAVID, split.RU), (IVAN, split.MAIN)):
             for step in ("_copy", "_erase", "_note"):
                 for call in (1, 2, 3):
                     with self.subTest(person=NAMES[person], step=step, call=call):
@@ -271,7 +266,7 @@ class MovingTest(SplitCase):
 
                         with patch.object(split, step, broken):
                             try:
-                                self.go(person, city)
+                                self.move(person, region)
                             except OSError:
                                 pass
                         split.start_regions()  # перезапуск после сбоя
@@ -280,13 +275,13 @@ class MovingTest(SplitCase):
                         self.assertEqual(ru | main, set(NAMES))
                         with SessionLocal() as s:
                             self.assertEqual(len(friends.friend_ids(s, person)), 2)
-                        self.go(person, {DAVID: HAIFA, IVAN: MOSCOW}[person])
+                        self.move(person, {DAVID: split.MAIN, IVAN: split.RU}[person])
 
     def test_main_base_restored_from_older_copy(self) -> None:
         with SessionLocal() as s:
             old = {t: [dict(r) for r in s.connection(bind_arguments={"shard_id": "main"})
                        .execute(select(t)).mappings()] for t in Base.metadata.sorted_tables}
-        self.go(DAVID, MOSCOW)
+        self.move(DAVID, split.RU)
         with engine.begin() as c:
             for table in reversed(Base.metadata.sorted_tables):
                 c.execute(table.delete())
@@ -299,18 +294,70 @@ class MovingTest(SplitCase):
         with SessionLocal() as s:
             self.assertCountEqual(friends.friend_ids(s, DAVID), [IVAN, MAYA])
 
-    def test_half_a_year_keeps_a_person_in_ru(self) -> None:
-        today = utcnow().date()
+    def test_more_than_half_of_known_time_decides(self) -> None:
+        today = date(2027, 12, 1)
+
+        def spent(*parts: tuple[str, int, int]) -> str:
+            """(страна, сколько дней назад приехал, сколько назад уехал)."""
+            with SessionLocal.begin() as s:
+                residence.delete_user_stays(s, DAVID)
+                s.flush()
+                for country, start, end in parts:
+                    s.add(models.CountryStay(
+                        user_id=DAVID, country_code=country,
+                        started_on=today - timedelta(days=start),
+                        ended_on=today - timedelta(days=end) if end else None,
+                    ))
+            with SessionLocal() as s:
+                return residence.homes(s, today)[DAVID]
+
+        self.assertEqual(spent(), split.MAIN)  # истории нет: город в Израиле
+        self.assertEqual(spent(("RU", 200, 0)), split.RU)
+        self.assertEqual(spent(("RU", 200, 50), ("IL", 50, 0)), split.RU)
+        self.assertEqual(spent(("RU", 300, 200), ("IL", 200, 0)), split.MAIN)
+        # Ровно половина ещё не больше половины.
+        self.assertEqual(spent(("RU", 9, 4), ("IL", 4, 0)), split.MAIN)
+        # Полгода неизвестны: считаем только известное, год не удлиняем.
+        self.assertEqual(spent(("IL", 900, 340), ("RU", 60, 0)), split.RU)
+        # Старше года не считается.
+        self.assertEqual(spent(("RU", 900, 360), ("IL", 20, 0)), split.MAIN)
+
+    def test_countries_are_noted_once_a_day_for_a_year(self) -> None:
+        def stays(user_id: int) -> list[tuple]:
+            with SessionLocal() as s:
+                rows = s.scalars(select(models.CountryStay).where(models.CountryStay.user_id == user_id))
+                return sorted((r.country_code, r.started_on, r.ended_on) for r in rows)
+
+        def day(number: int) -> date:
+            return date(2027, 1, 1) + timedelta(days=number)
+
+        residence.daily(day(0))
+        self.assertEqual(stays(IVAN), [], "до новой политики историю не ведём")
         with SessionLocal.begin() as s:
-            stay = s.scalar(select(models.RuStay).where(models.RuStay.user_id == IVAN))
-            s.delete(stay)
-            s.add(models.RuStay(user_id=IVAN, started_on=today - timedelta(days=184)))
-        self.go(IVAN, HAIFA)
-        self.assertEqual(split.region_of(IVAN), split.RU)
-        self.assertEqual(residence.reconsider(today), 0)
-        with patch.object(residence, "utcnow", lambda: utcnow() + timedelta(days=185)):
-            self.assertEqual(residence.reconsider(today + timedelta(days=185)), 1)
-        self.assertEqual(self.people(self.ru), {OLGA})
+            for location in s.scalars(select(models.Location)):
+                location.updated_at_utc = datetime(2027, 1, 1)
+        with patch.object(residence, "KEEP_HISTORY", True):
+            residence.daily(day(3))
+            residence.daily(day(5))
+            self.assertEqual(stays(IVAN), [("RU", day(0), None)])
+            with SessionLocal.begin() as s:
+                s.get(models.VisibilitySettings, IVAN).invisible_mode = True
+            residence.daily(day(10))
+            residence.daily(day(20))
+            self.assertEqual(stays(IVAN), [("RU", day(0), day(10))])
+            with SessionLocal.begin() as s:
+                s.get(models.VisibilitySettings, IVAN).invisible_mode = False
+            self.go(IVAN, HAIFA)
+            self.assertEqual(residence.daily(day(25)), 0)
+            self.assertEqual(split.region_of(IVAN), split.RU)  # 10 дней против одного
+            self.assertEqual(residence.daily(day(35)), 1)  # 10 против 11
+            self.assertEqual(split.region_of(IVAN), split.MAIN)
+            self.assertEqual(stays(IVAN), [("IL", day(25), None), ("RU", day(0), day(10))])
+            residence.daily(day(400))
+            self.assertEqual(stays(IVAN), [("IL", day(36), None)])
+            with SessionLocal.begin() as s:
+                account.delete_account(s, IVAN)
+            self.assertEqual(stays(IVAN), [])
 
     def test_half_changed_friendship_is_repaired(self) -> None:
         link = models.FriendLink.__table__
@@ -341,11 +388,11 @@ class MovingTest(SplitCase):
 class OutageTest(MovingTest, unittest.IsolatedAsyncioTestCase):
     """Сервер РФ пропал: остальные работают, люди из РФ видят объяснение."""
 
-    test_city_decides_the_base = None
-    test_forgotten_move_is_an_error = None
+    test_person_moves_with_everything = None
     test_newcomer_name_waits_for_the_city = None
     test_broken_move_keeps_a_person_in_one_base = None
-    test_half_a_year_keeps_a_person_in_ru = None
+    test_more_than_half_of_known_time_decides = None
+    test_countries_are_noted_once_a_day_for_a_year = None
     test_main_base_restored_from_older_copy = None
     test_half_changed_friendship_is_repaired = None
     test_total_over_both_bases_is_refused = None
@@ -427,7 +474,7 @@ class InTwoBases:
         with engine.connect() as main, self.ru.begin() as ru:
             split_regions._prepare(ru, main)
         # Кто где, решает тест, а не город: так граница есть в каждом сценарии.
-        rule = patch.object(residence, "home_region", lambda country, days, current: current)
+        rule = patch.object(residence, "home_region", lambda ru, known, country, current: current)
         rule.start()
         self.addCleanup(rule.stop)
         split.activate(self.ru)

@@ -31,7 +31,7 @@ from src.services.nearby import (
     take_city_checks,
     wants_nearby,
 )
-from src.services.residence import reconsider
+from src.services.residence import daily
 from src.services.rolls import purge_old
 from src.services.trips import purge_past, take_matches, take_prompts
 
@@ -150,19 +150,17 @@ async def forget_rolls(bot: Bot) -> None:
         purge_old(session)
 
 
-_reconsidered: date | None = None
+_counted: date | None = None
 
 
 async def keep_regions(bot: Bot) -> None:
-    """Разделённая база (ADR-23): связь с РФ и правило полугода раз в сутки."""
-    global _reconsidered
-    if split.ru_engine is None:
-        return
+    """Разделённая база (ADR-23): связь с РФ и раз в сутки, кто где хранится."""
+    global _counted
     split.resume()
     today = utcnow().date()
-    if not split.suspended() and _reconsidered != today:
-        reconsider(today)
-        _reconsidered = today
+    if not split.suspended() and _counted != today:
+        daily(today)
+        _counted = today
 
 
 # keep_regions первым: после сбоя остальным нужна уже проверенная база.
