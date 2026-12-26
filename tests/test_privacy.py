@@ -75,7 +75,7 @@ class PrivacyTest(unittest.TestCase):
     @staticmethod
     def clean() -> None:
         with engine.begin() as c:
-            for table in ("analytics_events", "trips", "friendships", "visibility_settings",
+            for table in ("analytics_events", "trips", "friend_links", "visibility_settings",
                           "locations", "users", "cities", "countries"):
                 c.execute(text(f"DELETE FROM {table}"))
 

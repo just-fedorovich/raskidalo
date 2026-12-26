@@ -61,14 +61,21 @@ class Location(Base):
     last_check_at_utc: Mapped[datetime | None] = mapped_column(DateTime)
 
 
-class Friendship(Base):
-    __tablename__ = "friendships"
-    user_a_id: Mapped[int] = mapped_column(
-        ForeignKey("users.telegram_id"), primary_key=True
+class FriendLink(Base):
+    """Одна сторона дружбы или заявки (ADR-22).
+
+    На дружбу две строки с общим случайным link_id, по одной у каждого.
+    Кто на другой стороне, видно только по второй строке. Поэтому базы можно
+    развести по странам: в каждой останутся строки только своих людей.
+    """
+
+    __tablename__ = "friend_links"
+    link_id: Mapped[str] = mapped_column(String(32), primary_key=True)
+    owner_id: Mapped[int] = mapped_column(
+        ForeignKey("users.telegram_id"), primary_key=True, index=True
     )
-    user_b_id: Mapped[int] = mapped_column(
-        ForeignKey("users.telegram_id"), primary_key=True
-    )
+    # out — владелец строки отправил заявку, in — получил.
+    direction: Mapped[str] = mapped_column(String(3))
     status: Mapped[str] = mapped_column(String(16), default="pending")
     source: Mapped[str | None] = mapped_column(String(16))
     created_at_utc: Mapped[datetime] = mapped_column(DateTime)

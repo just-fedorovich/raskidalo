@@ -13,9 +13,9 @@ from sqlalchemy.orm import Session
 
 from src.db.models import City, Location, User, VisibilitySettings
 from src.services.clock import utcnow
-from src.services.friends import get_friendship
+from src.services.friends import friend_ids, get_friendship
 from src.services.trips import crossings_for, is_travelling
-from src.services.viewing import FriendView, friend_ids, view_user
+from src.services.viewing import FriendView, view_user
 
 CHECK_EVERY = timedelta(days=25)  # «раз в 3–4 недели»
 CHECK_HOURS = range(11, 20)  # спрашиваем днём по времени города

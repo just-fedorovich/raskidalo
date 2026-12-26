@@ -18,7 +18,7 @@ from src.db.base import SessionLocal
 from src.db.models import (
     City,
     Country,
-    Friendship,
+    FriendLink,
     Location,
     Trip,
     User,
@@ -28,6 +28,7 @@ from src.handlers import trips as handlers
 from src.services import cities, trips
 from src.services.account import delete_account
 from src.services.clock import utcnow
+from src.services.friends import add_link, remove_friend
 from src.services.trip_parse import parse_trip, place_candidates
 
 ANYA, BORYA, VIKA, GLEB = 1, 2, 3, 4
@@ -102,7 +103,7 @@ class TripsTest(unittest.IsolatedAsyncioTestCase):
         cities._index = cities._loose_index = cities._coords = None
         with SessionLocal.begin() as s:
             for model in (
-                Trip, Friendship, VisibilitySettings, Location, User, City, Country,
+                Trip, FriendLink, VisibilitySettings, Location, User, City, Country,
             ):
                 s.query(model).delete()
         with SessionLocal.begin() as s:
@@ -129,12 +130,7 @@ class TripsTest(unittest.IsolatedAsyncioTestCase):
                 s.add(VisibilitySettings(user_id=user_id))
             s.flush()
             for friend in (BORYA, VIKA, GLEB):
-                s.add(
-                    Friendship(
-                        user_a_id=ANYA, user_b_id=friend, status="mutual",
-                        created_at_utc=utcnow(),
-                    )
-                )
+                add_link(s, ANYA, friend, "mutual")
         self.tg = FakeTelegram()
         self.bot = Bot("1:test", session=self.tg)
         self.today = utcnow().date()
@@ -303,7 +299,7 @@ class TripsTest(unittest.IsolatedAsyncioTestCase):
         self.assertIn("Боря (@user2) хочет увидеться", self.said(ANYA))
         # Чужой с угаданным номером поездки ничего не узнаёт.
         with SessionLocal.begin() as s:
-            s.query(Friendship).filter(Friendship.user_b_id == VIKA).delete()
+            remove_friend(s, ANYA, VIKA)
         await self.press(VIKA, f"trip_meet:{trip_id}")
         self.assertNotIn("Вика", self.said(ANYA))
         await self.press(VIKA, f"trip_del:{trip_id}")

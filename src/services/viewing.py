@@ -8,19 +8,19 @@
 
 from dataclasses import dataclass
 
-from sqlalchemy import or_, select
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from src.db.models import (
     City,
     Country,
-    Friendship,
     Location,
     User,
     VisibilitySettings,
 )
 from src.services.cities import normalize
 from src.services.clock import time_ago
+from src.services.friends import friend_ids
 
 MAX_CARDS = 10  # лимит карточек «Где X?»; пагинация отложена до реальных жалоб
 
@@ -38,16 +38,6 @@ def _me(session: Session, telegram_id: int) -> User | None:
     return session.execute(
         select(User).where(User.telegram_id == telegram_id)
     ).scalar_one_or_none()
-
-
-def friend_ids(session: Session, me_id: int) -> list[int]:
-    rows = session.execute(
-        select(Friendship).where(
-            Friendship.status == "mutual",
-            or_(Friendship.user_a_id == me_id, Friendship.user_b_id == me_id),
-        )
-    ).scalars()
-    return [f.user_b_id if f.user_a_id == me_id else f.user_a_id for f in rows]
 
 
 def view_user(session: Session, user: User) -> FriendView:

@@ -21,6 +21,8 @@ if SENTRY_DSN:
     sentry_sdk.init(
         dsn=SENTRY_DSN,
         environment=ENV,
+        # В локальных переменных лежат имена, города и тексты сообщений людей.
+        include_local_variables=False,
         # Ctrl+C — штатная остановка, не ошибка: в Sentry не репортим.
         ignore_errors=[KeyboardInterrupt],
         # Токен бота входит в URL Bot API — вырезаем его до отправки.
