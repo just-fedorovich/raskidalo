@@ -40,7 +40,7 @@ from src.services.friends import (
 from src.services.invites import get_or_create_token
 from src.services.locations import confirm_location, set_location
 from src.services.residence import prepare_move
-from src.services.settings import get_settings
+from src.services.settings import SEE, get_see, get_settings, set_see
 from src.services.trip_parse import MAX_AHEAD_DAYS, check_dates, format_dates
 from src.services.trips import (
     MAX_TRIPS,
@@ -59,7 +59,6 @@ from src.services.viewing import view_user
 routes = web.RouteTableDef()
 BOT = web.AppKey("bot", Bot)
 
-GRANULARITY = {"city": "country_city", "country": "country_only", "none": "nothing"}
 SWITCHES = ("invisible_mode", "notify_nearby", "ask_city", "findable")
 
 
@@ -150,9 +149,8 @@ def _pins(session: Session, friends: list[User]) -> tuple[list[dict], int]:
 
 def _settings(session: Session, user_id: int) -> dict:
     settings = get_settings(session, user_id)
-    see = {v: k for k, v in GRANULARITY.items()}.get(settings.granularity, "city")
     return {
-        "see": "none" if settings.level == "none" else see,
+        "see": get_see(settings),
         **{field: getattr(settings, field) for field in SWITCHES},
     }
 
@@ -253,9 +251,8 @@ async def change_settings(request: web.Request) -> web.Response:
     ((field, value),) = body.items()
     with SessionLocal.begin() as session:
         settings = get_settings(session, user_id)
-        if field == "see" and isinstance(value, str) and value in GRANULARITY:
-            settings.level = "friends"
-            settings.granularity = GRANULARITY[value]
+        if field == "see" and isinstance(value, str) and value in SEE:
+            set_see(settings, value)
             field = "granularity"
         elif field in SWITCHES and isinstance(value, bool):
             setattr(settings, field, value)

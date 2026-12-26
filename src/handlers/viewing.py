@@ -181,7 +181,7 @@ async def in_my_city(callback: CallbackQuery) -> None:
     with SessionLocal.begin() as session:
         city = my_city(session, callback.from_user.id)
         if city is None:
-            text = "Сначала укажи свой город: кнопка «📍 Обновить город» в меню."
+            text = "Сначала укажи свой город: кнопка «📍 Мой город» в меню."
         else:
             text = _city_report(session, callback.from_user.id, city)
     await callback.message.answer(text, reply_markup=MAIN_MENU_KB)

@@ -17,6 +17,20 @@ from src.db.models import VisibilitySettings
 
 LEVELS = ("friends", "none")
 GRANULARITIES = ("country_city", "country_only", "nothing")
+# Для человека level и granularity — один вопрос: что видят друзья.
+SEE = {"city": "country_city", "country": "country_only", "none": "nothing"}
+
+
+def get_see(settings: VisibilitySettings) -> str:
+    """city | country | none."""
+    if settings.level == "none":
+        return "none"
+    return {v: k for k, v in SEE.items()}.get(settings.granularity, "city")
+
+
+def set_see(settings: VisibilitySettings, see: str) -> None:
+    settings.level = "friends"
+    settings.granularity = SEE[see]
 
 
 def get_settings(session: Session, user_id: int) -> VisibilitySettings:

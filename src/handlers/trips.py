@@ -677,7 +677,7 @@ async def _move(callback: CallbackQuery, home: bool) -> None:
 
 @router.callback_query(F.data.startswith("trip_later:"))
 async def not_yet(callback: CallbackQuery) -> None:
-    await _replace(callback, "Хорошо. Когда доедешь, нажми «📍 Обновить город».")
+    await _replace(callback, "Хорошо. Когда доедешь, нажми «📍 Мой город».")
     await callback.answer()
 
 

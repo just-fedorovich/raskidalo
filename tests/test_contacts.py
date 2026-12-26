@@ -265,10 +265,13 @@ class ContactsTest(unittest.IsolatedAsyncioTestCase):
 
     async def test_roll(self) -> None:
         await self.enter_from_chat(ANYA)
-        self.assertIn("пока первый", self.tg.texts(ANYA)[-1])
-        self.assertEqual(len(self.tg.texts(ANYA)), 1, "без второго приветствия")
+        self.assertIn("пока первый", self.tg.texts(ANYA)[0], "без второго приветствия")
+        self.assertIn("Шаг 1 из 2", self.tg.texts(ANYA)[1], "города нет, вопрос последним")
+        self.assertEqual(len(self.tg.texts(ANYA)), 2)
         await self.enter_from_chat(GHOST)  # новичок: заодно регистрируется
-        shown = self.tg.texts(GHOST)[-1]
+        hello, shown, step = self.tg.texts(GHOST)
+        self.assertIn("Привет", hello)
+        self.assertIn("Шаг 1 из 2", step)
         self.assertIn("Аня", shown)
         self.assertNotIn("Боря", shown)
         add = next(b for b in self.buttons(GHOST) if b.startswith("roll_add:"))
@@ -294,7 +297,7 @@ class ContactsTest(unittest.IsolatedAsyncioTestCase):
         await self.enter_from_chat(ANYA)
         stolen = rolls.make_payload(CHAT, ANYA)
         await self.send(BORYA, text=f"/start {stolen}")
-        self.assertIn("устарела", self.tg.texts(BORYA)[-1])
+        self.assertIn("устарела", self.tg.texts(BORYA)[0])
         key = rolls.chat_key(CHAT)
         await self.tap(BORYA, f"roll_add:{ANYA}:{key}")
         self.assertIsNone(self.link(BORYA, ANYA))

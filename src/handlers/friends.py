@@ -19,7 +19,7 @@ from src.db.base import SessionLocal
 from src.db.models import User
 from src.handlers.nearby import new_friend_line
 from src.jobs import notify
-from src.keyboards import MAIN_MENU_KB
+from src.keyboards import BACK_ROW, MAIN_MENU_KB, menu_row
 from src.services.invites import via_payload
 from src.services.analytics import track
 from src.services.clock import utcnow
@@ -35,6 +35,7 @@ from src.services.friends import (
     remove_friend,
     request_by_id,
 )
+from src.services.viewing import FriendView, view_user
 
 router = Router()
 
@@ -57,6 +58,8 @@ PICK_KB = ReplyKeyboardMarkup(
     one_time_keyboard=True,
 )
 EPOCH = datetime(1970, 1, 1)
+MAX_LINES = 30  # сообщение — до 4096 знаков
+MAX_REMOVE = 90  # Telegram пропускает не больше 100 кнопок
 
 
 class AddFriend(StatesGroup):
@@ -249,59 +252,78 @@ async def username_typed(message: Message, state: FSMContext) -> None:
     await _add_and_report(message, people, None)
 
 
+def _where(view: FriendView) -> str:
+    if view.country_name is None:
+        return "город не показывает"
+    place = f"{view.city_name}, {view.country_name}" if view.city_name else view.country_name
+    return f"{place} ({view.updated_ago})"
+
+
 @router.callback_query(F.data == "my_friends")
-async def my_friends(callback: CallbackQuery) -> None:
-    buttons: list[list[InlineKeyboardButton]] = []
-    with SessionLocal() as session:
-        friends = list_friends(session, callback.from_user.id)
-        incoming = incoming_requests(session, callback.from_user.id)
-        lines = ["🤝 Твои друзья:"]
-        if friends:
-            lines += [f"• {_display(u.first_name, u.username)}" for u in friends]
-            lines.append("")
-            lines.append("Убрать кого-то из друзей — кнопкой ниже:"
-            )
-            for u in friends:
-                buttons.append(
-                    [
-                        InlineKeyboardButton(
-                            text=f"🗑 {_display(u.first_name, u.username)}",
-                            callback_data=f"fr_remove:{u.telegram_id}",
-                        )
-                    ]
-                )
-        else:
-            lines.append("пока никого — жми «📨 Позвать друга».")
+async def my_friends(callback: CallbackQuery, state: FSMContext) -> None:
+    """Раздел «Друзья»: заявки, кто где и всё, что можно сделать."""
+    await state.clear()
+    me = callback.from_user.id
+    lines: list[str] = []
+    rows: list[list[InlineKeyboardButton]] = []
+    with SessionLocal.begin() as session:
+        incoming = incoming_requests(session, me)
+        views = [view_user(session, u) for u in list_friends(session, me)]
+        track(
+            session, "friends_viewed", me,
+            {"found": sum(v.country_name is not None for v in views)},
+        )
         if incoming:
+            lines += ["📨 Заявки тебе, прими или отклони кнопками:"]
+            lines += [f"• {_display(u.first_name, u.username)}" for u in incoming[:MAX_LINES]]
             lines.append("")
-            lines.append("📨 Заявки тебе — прими или отклони кнопками:")
             if len(incoming) > 1:
                 # Момент показа: заявка, пришедшая позже, одной кнопкой не примется.
                 shown = (utcnow() - EPOCH) // timedelta(microseconds=1)
-                buttons.append(
-                    [
-                        InlineKeyboardButton(
-                            text=f"✅ Принять всех ({len(incoming)})",
-                            callback_data=f"fr_all:{shown}",
-                        )
-                    ]
+                rows.append(menu_row((f"✅ Принять всех ({len(incoming)})", f"fr_all:{shown}")))
+            rows += [
+                menu_row(
+                    (f"✅ {u.first_name or 'Принять'}", f"fr_accept:{u.telegram_id}"),
+                    ("❌", f"fr_decline:{u.telegram_id}"),
                 )
-            for u in incoming:
-                lines.append(f"• {_display(u.first_name, u.username)}")
-                buttons.append(
-                    [
-                        InlineKeyboardButton(
-                            text=f"✅ {u.first_name or 'Принять'}",
-                            callback_data=f"fr_accept:{u.telegram_id}",
-                        ),
-                        InlineKeyboardButton(
-                            text="❌", callback_data=f"fr_decline:{u.telegram_id}"
-                        ),
-                    ]
-                )
+                for u in incoming[:MAX_LINES]
+            ]
+        if views:
+            lines.append(f"👥 Твои друзья — {len(views)}:")
+            lines += [
+                f"• {_display(v.user.first_name, v.user.username)} — {_where(v)}"
+                for v in views[:MAX_LINES]
+            ]
+            if len(views) > MAX_LINES:
+                lines.append(f"…и ещё {len(views) - MAX_LINES}, их найдёт «🔍 Найти друга».")
+            rows.append(menu_row(("🔍 Найти друга", "find_friend"), ("🏙 Кто в городе", "friends_in_city")))
+        else:
+            lines.append("👥 Друзей пока нет. Позови своих, и здесь будет видно, кто где.")
+    rows.append(menu_row(("📨 Позвать друга", "add")))
+    if views:
+        rows.append(menu_row(("🗑 Убрать из друзей", "fr_list")))
+    rows.append(BACK_ROW)
     if callback.message is not None:
-        kb = InlineKeyboardMarkup(inline_keyboard=buttons) if buttons else MAIN_MENU_KB
-        await callback.message.answer("\n".join(lines), reply_markup=kb)
+        await callback.message.answer(
+            "\n".join(lines)[:4096], reply_markup=InlineKeyboardMarkup(inline_keyboard=rows)
+        )
+    await callback.answer()
+
+
+@router.callback_query(F.data == "fr_list")
+async def choose_to_remove(callback: CallbackQuery) -> None:
+    with SessionLocal() as session:
+        rows = [
+            menu_row((f"🗑 {_display(u.first_name, u.username)}"[:60], f"fr_remove:{u.telegram_id}"))
+            for u in list_friends(session, callback.from_user.id)[:MAX_REMOVE]
+        ]
+    if callback.message is not None:
+        await callback.message.answer(
+            "Кого убрать из друзей? Перед удалением переспрошу."
+            if rows
+            else "Друзей пока нет.",
+            reply_markup=InlineKeyboardMarkup(inline_keyboard=[*rows, BACK_ROW]),
+        )
     await callback.answer()
 
 

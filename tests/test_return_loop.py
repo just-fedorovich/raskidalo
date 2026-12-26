@@ -193,7 +193,9 @@ class ReturnLoopTest(unittest.IsolatedAsyncioTestCase):
         self.live_in(BORYA, HAIFA)
         self.live_in(VIKA, HAIFA)
         await self.tap(ANYA, f"pick_city:{HAIFA}")
-        self.assertNotIn("свои", "\n".join(self.tg.texts(ANYA)))
+        shown = "\n".join(self.tg.texts(ANYA))
+        for secret in ("уже есть свои", "Боря", "Вика"):
+            self.assertNotIn(secret, shown)
         await self.pass_delay()
         self.assertEqual(self.tg.calls, [])
 

@@ -126,7 +126,7 @@ def _roll_view(session, key: str, user_id: int) -> tuple[str, InlineKeyboardMark
     return "\n".join(lines), InlineKeyboardMarkup(inline_keyboard=buttons)
 
 
-async def show_roll(bot: Bot, user_id: int, payload: str) -> None:
+async def show_roll(bot: Bot, user_id: int, payload: str, menu: bool = True) -> None:
     """Человек пришёл из чата по кнопке «Я тут». Он уже зарегистрирован."""
     with SessionLocal.begin() as session:
         key = rolls.read_payload(payload, user_id)
@@ -137,6 +137,8 @@ async def show_roll(bot: Bot, user_id: int, payload: str) -> None:
             session.flush()
             track(session, "roll_marked", user_id)
             text, kb = _roll_view(session, key, user_id)
+    if not menu and kb is MAIN_MENU_KB:
+        kb = None
     await bot.send_message(user_id, text, reply_markup=kb)
 
 

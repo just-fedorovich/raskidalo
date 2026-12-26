@@ -2,76 +2,41 @@
 from aiogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup
 
 from src.db.base import SessionLocal
-from src.keyboards import MAIN_MENU_KB
+from src.keyboards import AUTHOR_ROW, BACK_ROW, MAIN_MENU_KB
 from src.services.analytics import track
-from src.services.settings import get_settings
+from src.services.settings import get_see, get_settings, set_see
 
 router = Router()
 
-LEVEL_LABELS = {"friends": "только друзья", "none": "никто"}
-GRAN_LABELS = {
-    "country_city": "страна и город",
-    "country_only": "только страна",
-    "nothing": "ничего",
-}
-NEXT_LEVEL = {"friends": "none", "none": "friends"}
-NEXT_GRAN = {
-    "country_city": "country_only",
-    "country_only": "nothing",
-    "nothing": "country_city",
-}
+SEE_LABELS = {"city": "страну и город", "country": "только страну", "none": "ничего"}
+NEXT_SEE = {"city": "country", "country": "none", "none": "city"}
+
+
+def _on(value: bool) -> str:
+    return "вкл" if value else "выкл"
 
 
 def _menu(settings) -> tuple[str, InlineKeyboardMarkup]:
-    level = LEVEL_LABELS.get(settings.level, settings.level)
-    gran = GRAN_LABELS.get(settings.granularity, settings.granularity)
-    invisible = "включён" if settings.invisible_mode else "выключен"
-    nearby = "вкл" if settings.notify_nearby else "выкл"
-    ask = "вкл" if settings.ask_city else "выкл"
-    findable = "да" if settings.findable else "нет"
+    see = SEE_LABELS[get_see(settings)]
+    now = "ничего, включена невидимка" if settings.invisible_mode else see
     text = (
         "⚙️ Настройки\n\n"
-        f"👀 Кто видит мою локацию: {level}\n"
-        f"🗺 Что именно видно: {gran}\n"
-        f"🕶 Режим невидимки: {invisible}\n"
-        f"🔔 Сообщать, когда мы с другом окажемся в одном городе: {nearby}\n"
-        f"🗓 Раз в месяц спрашивать, там ли я ещё: {ask}\n"
-        f"🔎 Меня можно найти по username и в контактах Telegram: {findable}\n\n"
+        f"Сейчас взаимные друзья видят: {now}. "
+        "Остальные не видят ничего, а точного адреса не знаю даже я.\n\n"
         "Нажми на пункт, чтобы переключить."
+    )
+    rows = (
+        (f"👀 Друзья видят: {see}", "st_see"),
+        (f"🕶 Невидимка: {_on(settings.invisible_mode)}", "st_invis"),
+        (f"🔔 Сообщать, если друг рядом: {_on(settings.notify_nearby)}", "st_nearby"),
+        (f"🗓 Раз в месяц спрашивать город: {_on(settings.ask_city)}", "st_ask"),
+        (f"🔎 Меня можно найти: {'да' if settings.findable else 'нет'}", "st_find"),
     )
     kb = InlineKeyboardMarkup(
         inline_keyboard=[
-            [
-                InlineKeyboardButton(
-                    text=f"👀 Кто видит: {level}", callback_data="st_level"
-                )
-            ],
-            [
-                InlineKeyboardButton(
-                    text=f"🗺 Что видно: {gran}", callback_data="st_gran"
-                )
-            ],
-            [
-                InlineKeyboardButton(
-                    text=f"🕶 Невидимка: {'вкл' if settings.invisible_mode else 'выкл'}", callback_data="st_invis"
-                )
-            ],
-            [
-                InlineKeyboardButton(
-                    text=f"🔔 Друг в том же городе: {nearby}", callback_data="st_nearby"
-                )
-            ],
-            [
-                InlineKeyboardButton(
-                    text=f"🗓 Вопрос про город: {ask}", callback_data="st_ask"
-                )
-            ],
-            [
-                InlineKeyboardButton(
-                    text=f"🔎 Меня можно найти: {findable}", callback_data="st_find"
-                )
-            ],
-            [InlineKeyboardButton(text="⬅️ В меню", callback_data="st_back")],
+            *([InlineKeyboardButton(text=t, callback_data=d)] for t, d in rows),
+            AUTHOR_ROW,
+            BACK_ROW,
         ]
     )
     return text, kb
@@ -89,10 +54,8 @@ async def show_settings(callback: CallbackQuery) -> None:
 async def _switch(callback: CallbackQuery, field: str) -> None:
     with SessionLocal.begin() as session:
         settings = get_settings(session, callback.from_user.id)
-        if field == "level":
-            settings.level = NEXT_LEVEL.get(settings.level, "friends")
-        elif field == "granularity":
-            settings.granularity = NEXT_GRAN.get(settings.granularity, "country_city")
+        if field == "granularity":
+            set_see(settings, NEXT_SEE[get_see(settings)])
         else:
             setattr(settings, field, not getattr(settings, field))
         track(session, "settings_changed", callback.from_user.id, {"field": field})
@@ -106,13 +69,9 @@ async def _switch(callback: CallbackQuery, field: str) -> None:
     await callback.answer("Сохранено ✅")
 
 
-@router.callback_query(F.data == "st_level")
-async def switch_level(callback: CallbackQuery) -> None:
-    await _switch(callback, "level")
-
-
-@router.callback_query(F.data == "st_gran")
-async def switch_granularity(callback: CallbackQuery) -> None:
+# st_level и st_gran — из старых сообщений: там это были две кнопки.
+@router.callback_query(F.data.in_({"st_see", "st_level", "st_gran"}))
+async def switch_see(callback: CallbackQuery) -> None:
     await _switch(callback, "granularity")
 
 
@@ -138,6 +97,7 @@ async def switch_findable(callback: CallbackQuery) -> None:
 
 @router.callback_query(F.data == "st_back")
 async def back_to_menu(callback: CallbackQuery) -> None:
+    """«В меню» под билетом: сам билет остаётся в чате."""
     if callback.message is not None:
         await callback.message.answer("Что дальше?", reply_markup=MAIN_MENU_KB)
     await callback.answer()

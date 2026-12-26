@@ -7,15 +7,16 @@ from src.config.settings import WEBAPP_URL
 AUTHOR_USERNAME = "fedorovich"
 AUTHOR_URL = f"https://t.me/{AUTHOR_USERNAME}?text=" + quote("Привет! Я насчёт Raskidalo: ")
 
-# Единое главное меню бота. Кнопки-заглушки оживают по этапам:
-# set_city — Этап 3, add_friend/my_friends — Этап 4,
-# find_friend/friends_in_city — Этап 5, settings — Этап 6, trip — Этап 12.
+# Главное меню: только разделы (Этап 16). Всё остальное лежит внутри них.
+# Старые callback_data живут дальше: их кнопки остались в чатах людей.
 
-NEW_USER_KB = InlineKeyboardMarkup(
-    inline_keyboard=[
-        [InlineKeyboardButton(text="📍 Указать город", callback_data="set_city")],
-    ]
-)
+
+def menu_row(*buttons: tuple[str, str]) -> list[InlineKeyboardButton]:
+    return [InlineKeyboardButton(text=text, callback_data=data) for text, data in buttons]
+
+
+BACK_ROW = menu_row(("⬅️ В меню", "menu"))
+AUTHOR_ROW = [InlineKeyboardButton(text="💬 Написать автору", url=AUTHOR_URL)]
 
 # Кнопка есть, только когда webapp включён (Этап 15).
 _WEBAPP_ROWS = (
@@ -27,21 +28,20 @@ _WEBAPP_ROWS = (
 MAIN_MENU_KB = InlineKeyboardMarkup(
     inline_keyboard=[
         *_WEBAPP_ROWS,
-        [InlineKeyboardButton(text="✈️ Еду в город", callback_data="trip")],
-        [InlineKeyboardButton(text="📍 Обновить город", callback_data="set_city")],
-        [
-            InlineKeyboardButton(text="➕ Добавить друга", callback_data="add_friend"),
-            InlineKeyboardButton(text="🤝 Мои друзья", callback_data="my_friends"),
-        ],
-        [
-            InlineKeyboardButton(text="🔍 Найти друга", callback_data="find_friend"),
-            InlineKeyboardButton(text="👥 Друзья в городе", callback_data="friends_in_city"),
-        ],
-        [
-            InlineKeyboardButton(text="📨 Позвать друга", callback_data="invite"),
-            InlineKeyboardButton(text="👥 Кто из чата", callback_data="roll"),
-        ],
-        [InlineKeyboardButton(text="⚙️ Настройки", callback_data="settings")],
-        [InlineKeyboardButton(text="💬 Написать автору", url=AUTHOR_URL)],
+        menu_row(("👥 Друзья", "my_friends"), ("📨 Позвать друга", "add")),
+        menu_row(("✈️ Еду в город", "trip"), ("📍 Мой город", "set_city")),
+        menu_row(("⚙️ Настройки", "settings")),
     ]
 )
+
+# Три способа позвать своих: раздел «Позвать друга» и второй шаг новичка.
+ADD_KB = InlineKeyboardMarkup(
+    inline_keyboard=[
+        menu_row(("📨 Отправить ссылку", "invite")),
+        menu_row(("👤 Выбрать из Telegram", "add_friend")),
+        menu_row(("✋ Кто из чата", "roll")),
+        BACK_ROW,
+    ]
+)
+
+AUTHOR_KB = InlineKeyboardMarkup(inline_keyboard=[AUTHOR_ROW, BACK_ROW])

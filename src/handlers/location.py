@@ -1,4 +1,6 @@
-﻿from aiogram import F, Router
+﻿from collections.abc import Sequence
+
+from aiogram import F, Router
 from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
 from aiogram.types import (
@@ -13,13 +15,18 @@ from aiogram.types import (
 
 from src.db.base import SessionLocal
 from src.db.models import City
+from src.handlers.menu import next_step
 from src.handlers.nearby import who_is_here
+from src.handlers.trips import trip_typed
 from src.keyboards import MAIN_MENU_KB
 from src.services.analytics import track
-from src.services.cities import city_label, nearest_cities, search_cities
+from src.services.cities import city_label, find_places, nearest_cities, search_cities
+from src.services.clock import utcnow
 from src.services.locations import set_location
 from src.services.residence import prepare_move
+from src.services.trip_parse import parse_trip, place_candidates
 from src.services.users import update_name
+from src.services.viewing import my_city
 
 router = Router()
 
@@ -31,6 +38,7 @@ SHARE_LOCATION_KB = ReplyKeyboardMarkup(
     ],
     resize_keyboard=True,
     one_time_keyboard=True,
+    input_field_placeholder="Например, Хайфа",
 )
 
 
@@ -50,12 +58,29 @@ def _city_buttons(session, cities) -> list[list[InlineKeyboardButton]]:
     ]
 
 
+async def start_city_step(
+    message: Message, state: FSMContext, before: Sequence[str] = ()
+) -> None:
+    """Первый шаг новичка: вопрос сразу, без кнопки «Указать город»."""
+    await state.set_state(SetCity.waiting_for_city)
+    parts = [
+        *before,
+        "Шаг 1 из 2. Где ты сейчас? Напиши город или нажми кнопку внизу, "
+        "чтобы отправить геопозицию с телефона.",
+        "Увидят только взаимные друзья, и только страну и город.",
+    ]
+    await message.answer("\n\n".join(parts), reply_markup=SHARE_LOCATION_KB)
+
+
 @router.callback_query(F.data == "set_city")
 async def ask_city(callback: CallbackQuery, state: FSMContext) -> None:
     await state.set_state(SetCity.waiting_for_city)
+    with SessionLocal() as session:
+        city = my_city(session, callback.from_user.id)
+        now = f"Сейчас у меня записано: {city_label(session, city)}.\n\n" if city else ""
     if callback.message is not None:
         await callback.message.answer(
-            "Где ты сейчас? Введи название города на любом языке — "
+            f"{now}Где ты сейчас? Введи название города на любом языке — "
             "например, «Хайфа» или «Haifa» — или нажми кнопку внизу, "
             "чтобы отправить геопозицию (работает с телефона).",
             reply_markup=SHARE_LOCATION_KB,
@@ -84,9 +109,20 @@ async def location_shared(message: Message) -> None:
 
 
 @router.message(SetCity.waiting_for_city, F.text)
-async def city_typed(message: Message) -> None:
+async def city_typed(message: Message, state: FSMContext) -> None:
+    text = message.text or ""
+    parsed = parse_trip(text[:200], utcnow().date())
+    if parsed.date_from is not None:
+        # «Лечу в Тбилиси 3–7 января»: это поездка, а не мой город.
+        await state.clear()
+        await trip_typed(message, state)
+        return
     with SessionLocal() as session:
-        cities = search_cities(session, message.text or "")
+        cities = search_cities(session, text)
+        if not cities:  # «я в Хайфе»
+            cities, _ = find_places(
+                session, place_candidates(parsed.place_text), fuzzy=False
+            )
         buttons = _city_buttons(session, cities)
     if not buttons:
         await message.answer(
@@ -114,7 +150,7 @@ async def city_picked(callback: CallbackQuery, state: FSMContext) -> None:
         city = session.get(City, city_id)
         if city is None:
             label = None
-            nearby = None
+            nearby, kb = None, MAIN_MENU_KB
         else:
             moved = set_location(session, callback.from_user.id, city)
             me = callback.from_user
@@ -123,7 +159,9 @@ async def city_picked(callback: CallbackQuery, state: FSMContext) -> None:
                 session, "location_updated", callback.from_user.id, {"moved": moved}
             )
             label = city_label(session, city)
+            session.flush()
             nearby = who_is_here(session, callback.from_user.id, city)
+            step, kb = next_step(session, callback.from_user.id)
     if label is None:
         await callback.answer("Этого города больше нет в списке.", show_alert=True)
         return
@@ -135,5 +173,5 @@ async def city_picked(callback: CallbackQuery, state: FSMContext) -> None:
             f"Сохранил! Твой город: {label}. Обновлено только что.",
             reply_markup=ReplyKeyboardRemove(),
         )
-        await callback.message.answer(nearby or "Что дальше?", reply_markup=MAIN_MENU_KB)
+        await callback.message.answer(nearby or step, reply_markup=kb)
     await callback.answer()

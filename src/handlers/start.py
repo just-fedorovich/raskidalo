@@ -4,16 +4,19 @@ from aiogram.fsm.context import FSMContext
 from aiogram.types import Message
 
 from src.db.base import SessionLocal
-from src.db.models import City, Location
+from src.db.models import Location
 from src.handlers.invites import OPENED_LINES, notify_inviter
+from src.handlers.location import start_city_step
+from src.handlers.menu import WHAT_NEXT, next_step
 from src.handlers.rolls import show_roll
-from src.keyboards import MAIN_MENU_KB, NEW_USER_KB
+from src.keyboards import MAIN_MENU_KB
 from src.services.analytics import track
 from src.services.cities import city_label
 from src.services.clock import time_ago
 from src.services.invites import open_invite
 from src.services.rolls import is_payload
 from src.services.users import register_user
+from src.services.viewing import my_city
 
 router = Router()
 
@@ -44,35 +47,38 @@ async def cmd_start(
             # Пользователь должен попасть в БД раньше заявки (FK).
             session.flush()
             result, inviter_id = open_invite(session, tg_user.id, token)
-        city_line = "Город пока не указан."
-        location = session.get(Location, tg_user.id)
-        if location is not None:
-            city = session.get(City, location.city_id)
-            if city is not None:
-                city_line = (
-                    f"Твой город: {city_label(session, city)}, "
-                    f"обновлено {time_ago(location.updated_at_utc)}."
-                )
+        city = my_city(session, tg_user.id)
+        if city is not None:
+            location = session.get(Location, tg_user.id)
+            city_line = (
+                f"Твой город: {city_label(session, city)}, "
+                f"обновлено {time_ago(location.updated_at_utc)}."
+            )
+            step, kb = next_step(session, tg_user.id)
 
-    if is_new:
+    opened = [OPENED_LINES[result]] if result is not None else []
+    if city is None:
         name = tg_user.first_name or "друг"
-        text = (
-            f"Привет, {name}! Это Раскидало — я показываю, в каких городах "
-            "сейчас твои друзья, и подсказываю, с кем пересечься в поездке. "
-            "Чтобы начать, укажи свой текущий город."
+        hello = (
+            f"Привет, {name}! Это Раскидало: показываю, в каких городах сейчас "
+            "твои друзья, и подсказываю, с кем пересечься в поездке."
+            if is_new
+            else "С возвращением! Осталось указать город."
         )
-        kb = NEW_USER_KB
-    else:
-        text = (
-            f"С возвращением! {city_line}\n\n"
-            "Едешь куда-то? Так и напиши: «лечу в Тбилиси 3–7 января»."
-        )
-        kb = MAIN_MENU_KB
-    if result is not None:
-        text = f"{text}\n\n{OPENED_LINES[result]}"
-    if is_new or not roll:  # знакомому хватит списка отметившихся
-        await message.answer(text, reply_markup=kb)
-    if roll:
+        if roll:
+            # Список отметившихся — до вопроса, чтобы вопрос остался последним.
+            if is_new:
+                await message.answer(hello)
+            await show_roll(message.bot, tg_user.id, roll, menu=False)
+            await start_city_step(message, state)
+        else:
+            await start_city_step(message, state, [hello, *opened])
+    elif roll:  # знакомому хватит списка отметившихся
         await show_roll(message.bot, tg_user.id, roll)
+    else:
+        if kb is MAIN_MENU_KB and step == WHAT_NEXT:
+            step = "Едешь куда-то? Так и напиши: «лечу в Тбилиси 3–7 января»."
+        parts = [f"С возвращением! {city_line}", *opened, step]
+        await message.answer("\n\n".join(parts), reply_markup=kb)
     if result is not None:
         await notify_inviter(message.bot, result, inviter_id, tg_user)
