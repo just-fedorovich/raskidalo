@@ -4,7 +4,8 @@ from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup, WebAppInfo
 
 from src.config.settings import WEBAPP_URL
 
-AUTHOR_URL = "https://t.me/fedorovich?text=" + quote("Привет! Я насчёт Raskidalo: ")
+AUTHOR_USERNAME = "fedorovich"
+AUTHOR_URL = f"https://t.me/{AUTHOR_USERNAME}?text=" + quote("Привет! Я насчёт Raskidalo: ")
 
 # Единое главное меню бота. Кнопки-заглушки оживают по этапам:
 # set_city — Этап 3, add_friend/my_friends — Этап 4,

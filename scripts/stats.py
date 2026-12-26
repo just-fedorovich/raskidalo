@@ -4,6 +4,7 @@
          python -m scripts.stats --since 2027-01-01
 --since: в воронке — кто зарегистрировался с этой даты (UTC),
 в приглашениях и городах — события с этой даты.
+Раздел «Кружок» считает Проверку 9: тех же людей, но без автора бота.
 """
 
 import argparse
@@ -16,8 +17,10 @@ from sqlalchemy import select
 from src.db.base import SessionLocal
 from src.db.split import connect_regions
 from src.db.models import AnalyticsEvent, FriendLink, Location, User
+from src.keyboards import AUTHOR_USERNAME
 from src.services.analytics import anon_user_id
 from src.services.clock import utcnow
+from src.services.friends import circle_stats, find_user_by_username
 
 sys.stdout.reconfigure(encoding="utf-8")
 
@@ -47,6 +50,12 @@ with SessionLocal() as session:
             select(FriendLink.owner_id).where(FriendLink.status == "mutual")
         )
     )
+    author = find_user_by_username(session, AUTHOR_USERNAME)
+    author_id = author.telegram_id if author else None
+    circle = users - {author_id}
+    friends, inviters = circle_stats(session, circle, author_id)
+    created = dict(session.execute(select(User.telegram_id, User.created_at_utc)).all())
+    updated = dict(session.execute(select(Location.user_id, Location.updated_at_utc)).all())
     events = session.execute(
         select(
             AnalyticsEvent.event_type,
@@ -111,6 +120,16 @@ row("/start", len(users))
 row("указали город", len(with_city), len(users))
 row("есть взаимный друг", len(with_friend), len(with_city))
 row("нашли друга поиском", len(with_search), len(with_friend))
+print("\nКружок (без автора, % от всех в кружке)")
+if author_id is None:
+    print(f"  @{AUTHOR_USERNAME} в базе не найден: автор посчитан вместе со всеми")
+returned = {
+    u for u in circle if u in updated and updated[u] >= created[u] + timedelta(days=7)
+}
+row("зарегистрировались", len(circle))
+row("2+ друга, кроме автора", sum(n >= 2 for n in friends.values()), len(circle))
+row("позвали кого-то сами", len(inviters), len(circle))
+row("вернулись к городу через 7+ дней", len(returned), len(circle))
 print("\nПриглашения")
 row("создали личную ссылку", invites_created)
 row("открыли чужую ссылку (люди)", len(opened))

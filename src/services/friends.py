@@ -9,6 +9,7 @@
 """
 
 import secrets
+from collections import Counter
 from datetime import datetime, timedelta
 
 from sqlalchemy import delete, func, select, update
@@ -85,6 +86,29 @@ def friend_ids(session: Session, user_id: int) -> list[int]:
     ids = _other_ids(session, user_id, "mutual")
     _people(session, ids)
     return ids
+
+
+def circle_stats(
+    session: Session, user_ids: set[int], author_id: int | None
+) -> tuple[Counter[int], set[int]]:
+    """Для Проверки 9: сколько у каждого друзей, не считая автора, и кто звал сам.
+
+    Звал сам — это тот, по чьей ссылке пришла заявка.
+    """
+    friends = Counter(
+        {
+            user_id: len(set(_other_ids(session, user_id, "mutual")) - {author_id})
+            for user_id in user_ids
+        }
+    )
+    inviters = set(
+        session.scalars(
+            select(FriendLink.owner_id).where(
+                FriendLink.source == "invite", FriendLink.direction == "in"
+            )
+        )
+    )
+    return friends, inviters & user_ids
 
 
 def get_friendship(session: Session, user_id: int, other_id: int) -> FriendLink | None:

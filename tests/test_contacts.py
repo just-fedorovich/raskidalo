@@ -32,6 +32,7 @@ from src.services.clock import utcnow
 from src.services.friends import (
     add_link,
     block_requests,
+    circle_stats,
     friend_ids,
     get_friendship,
     request_by_id,
@@ -86,6 +87,20 @@ class ContactsTest(unittest.IsolatedAsyncioTestCase):
         throttle = patch("src.middlewares.WINDOW_SECONDS", 0)
         throttle.start()
         self.addCleanup(throttle.stop)
+
+    def test_circle_stats_leave_the_author_out(self) -> None:
+        with SessionLocal.begin() as s:
+            # Аня — автор: дружит со всеми и сама их позвала.
+            add_link(s, BORYA, ANYA, "mutual", source="invite")
+            add_link(s, VIKA, ANYA, "mutual", source="invite")
+            # Вика пришла к Боре по его ссылке, но он ещё не ответил.
+            add_link(s, VIKA, BORYA, source="invite")
+        with SessionLocal() as s:
+            friends, inviters = circle_stats(s, {BORYA, VIKA}, ANYA)
+            self.assertEqual((friends[BORYA], friends[VIKA]), (0, 0))
+            self.assertEqual(inviters, {BORYA})
+            friends, _ = circle_stats(s, {BORYA, VIKA}, None)
+            self.assertEqual((friends[BORYA], friends[VIKA]), (1, 1))
 
     def clean(self) -> None:
         with SessionLocal.begin() as s:
