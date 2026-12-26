@@ -16,6 +16,7 @@ from pathlib import Path
 
 from sqlalchemy import func, select
 
+from src.db import split
 from src.db.base import SessionLocal
 from src.db.models import City, Country
 
@@ -162,6 +163,7 @@ def read_russian_names(city_ids: set[int]) -> dict[int, str]:
 
 
 def main() -> None:
+    split.connect_regions()
     with SessionLocal.begin() as session:
         codes = load_countries(session)
         existing = set(session.scalars(select(City.id)))
@@ -185,6 +187,10 @@ def main() -> None:
         ru_count = session.scalar(
             select(func.count()).select_from(City).where(City.country_code == "RU")
         )
+        if split.ru_engine is not None:
+            session.flush()
+            with split.ru_engine.begin() as ru:
+                split.sync_shared(session.connection(bind_arguments={"shard_id": split.MAIN}), ru)
     urllib.request.urlcleanup()
     print(f"Готово. Городов RU в базе: {ru_count}")
     with SessionLocal() as session:

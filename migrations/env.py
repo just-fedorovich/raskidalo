@@ -14,7 +14,10 @@ from pathlib import Path
 
 sys.path.append(str(Path(__file__).resolve().parents[1]))
 
-from src.config.settings import DATABASE_URL
+from sqlalchemy.exc import OperationalError
+
+from src.config.settings import DATABASE_URL, RU_DATABASE_URL
+from src.db import split
 from src.db.base import Base
 import src.db.models  # noqa: F401
 
@@ -73,7 +76,18 @@ def run_migrations_online() -> None:
         prefix="sqlalchemy.",
         poolclass=pool.NullPool,
     )
+    _migrate(connectable)
 
+    # После разделения (ADR-23) та же миграция нужна и базе РФ.
+    if RU_DATABASE_URL and split.is_split(connectable):
+        try:
+            _migrate(split.make_ru_engine())
+        except OperationalError as error:
+            # Основная база уже обновлена, бот стартует без людей из РФ.
+            print(f"База РФ не обновлена: {type(error).__name__}")
+
+
+def _migrate(connectable) -> None:
     with connectable.connect() as connection:
         context.configure(
             connection=connection, target_metadata=target_metadata

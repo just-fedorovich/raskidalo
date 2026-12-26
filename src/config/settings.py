@@ -18,6 +18,11 @@ DATABASE_URL = os.getenv("DATABASE_URL", "sqlite:///./raskidalo.sqlite")
 # Секрет для анонимизации telegram_id в аналитике (Этап 2).
 ANALYTICS_SALT = os.getenv("ANALYTICS_SALT", "")
 
+# База людей из РФ (ADR-23). Пусто — база одна. Порядок действий: scripts/split_regions.py
+RU_DATABASE_URL = os.getenv("RU_DATABASE_URL", "")
+# on — разделить базу при следующем запуске, undo — соединить обратно.
+SPLIT_REGIONS = os.getenv("SPLIT_REGIONS", "").strip().lower()
+
 # Хранилище копий базы (ADR-22). Заданы только на проде, на компьютере пусто.
 BACKUP_BUCKET = os.getenv("BACKUP_BUCKET", "")
 BACKUP_ENDPOINT = os.getenv("BACKUP_ENDPOINT", "")

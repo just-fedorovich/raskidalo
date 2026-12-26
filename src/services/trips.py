@@ -125,6 +125,20 @@ def user_trips(session: Session, user_id: int) -> list[Trip]:
     )
 
 
+def _friends_trips(session: Session, friends: list[User]) -> dict[int, list[Trip]]:
+    """user_trips сразу для всех друзей, одним запросом."""
+    result: dict[int, list[Trip]] = {f.telegram_id: [] for f in friends}
+    if not friends:
+        return result
+    today = {i: local_today(session, i) for i in result}
+    for trip in session.scalars(
+        select(Trip).where(Trip.user_id.in_(list(result))).order_by(Trip.date_from, Trip.id)
+    ):
+        if trip.date_to >= today[trip.user_id]:
+            result[trip.user_id].append(trip)
+    return result
+
+
 def own_trip(session: Session, user_id: int, trip_id: int) -> Trip | None:
     trip = session.get(Trip, trip_id)
     return trip if trip is not None and trip.user_id == user_id else None
@@ -154,14 +168,16 @@ def radar(session: Session, trip: Trip) -> Radar:
     if target is None:
         return result
     nearest: tuple[int, Meeting] | None = None
-    for friend in list_friends(session, trip.user_id):
+    friends = list_friends(session, trip.user_id)
+    trips = _friends_trips(session, friends)
+    for friend in friends:
         result.friends_total += 1
         part = visible_part(session, friend.telegram_id)
         if part is None:
             continue
         overlapping = [
             t
-            for t in user_trips(session, friend.telegram_id)
+            for t in trips[friend.telegram_id]
             if t.date_from <= trip.date_to and t.date_to >= trip.date_from
         ]
         # (город, с какого дня, по какой); без дней — живёт там.
@@ -246,8 +262,10 @@ def crossings_for(
     if visible_part(session, user_id) != "city":
         return []
     result = []
-    for friend in list_friends(session, user_id):
-        for trip in user_trips(session, friend.telegram_id):
+    friends = list_friends(session, user_id)
+    trips = _friends_trips(session, friends)
+    for friend in friends:
+        for trip in trips[friend.telegram_id]:
             if (
                 trip.city_id == city_id
                 and trip.date_from <= last
@@ -296,6 +314,7 @@ def take_matches(session: Session) -> list[Match]:
     не выдаётся никому: ни та, ни другая сторона о ней не узнаёт.
     """
     due = session.scalars(select(Trip).where(Trip.match_at_utc <= utcnow())).all()
+    due = sorted(due, key=lambda trip: trip.id)  # на этом порядке держится проверка ниже
     result = []
     for trip in due:
         trip.match_at_utc = None
@@ -316,8 +335,15 @@ def take_prompts(session: Session) -> list[tuple[str, Trip]]:
     soon — за 1–2 дня, arrival — в поездке, return — на следующий день после.
     """
     result = []
-    rows = session.scalars(select(Trip).where(Trip.last_prompt.is_distinct_from("return")))
-    for trip in rows.all():
+    rows = session.scalars(
+        select(Trip).where(Trip.last_prompt.is_distinct_from("return"))
+    ).all()
+    # Держим в памяти: иначе за городом каждого пришлось бы ходить отдельно.
+    travellers = {trip.user_id for trip in rows}
+    locations = session.scalars(  # noqa: F841
+        select(Location).where(Location.user_id.in_(travellers))
+    ).all()
+    for trip in rows:
         target = session.get(City, trip.city_id)
         location = session.get(Location, trip.user_id)
         current = session.get(City, location.city_id) if location else None

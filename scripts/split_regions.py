@@ -1,89 +1,191 @@
-"""Разделить базу на две: люди в городах РФ и все остальные (ADR-23, ADR-26).
+"""Разделить базу на РФ и остальных одной кнопкой (ADR-23).
 
-Исходная база (DATABASE_URL) только читается. Обе новые базы создаются
-с нуля, поэтому в них нет следов удалённых строк.
+Кнопка — переменная SPLIT_REGIONS на Railway, сервис после неё сам
+перезапускается, и этот скрипт выполняется до старта бота:
 
-Запуск: python -m scripts.split_regions ru.sqlite main.sqlite
-Сторону определяет текущий город. Кто город не указал — в основной базе.
+  RU_DATABASE_URL задан          только проверка: сервер РФ отвечает, сколько
+                                 людей туда уедет. Ничего не меняется.
+  SPLIT_REGIONS=on               копия базы, перенос, сверка, стирание.
+  SPLIT_REGIONS=undo             собрать всех обратно в одну базу.
+
+Любой сбой до последнего шага оставляет всё в одной базе, и бот стартует
+как раньше. Имена, номера и города в вывод не попадают.
 """
 
 import sys
-from pathlib import Path
 
-from sqlalchemy import Engine, MetaData, Table, create_engine, insert, select
+import sentry_sdk
+from sqlalchemy import Connection, Engine, delete, func, insert, select, text
 
-import src.db.models  # noqa: F401  (регистрирует таблицы)
-from src.db.base import Base
-from src.db.regions import ANON_OWNER_COLUMN, OWNER_COLUMN, SHARED
+from src.config import settings
+from src.db import split
+from src.db.base import Base, engine
+from src.db.models import FriendLink, Location, RegionPerson, RuStay, User
+from src.db.regions import ANON_OWNER_COLUMN, OWNER_COLUMN
+from src.services import backup
 from src.services.analytics import anon_user_id
+from src.services.clock import utcnow
+from src.services.residence import home_region
 
-BATCH = 1000
+CHUNK = 500
 
 
-def split(source: Engine, ru: Engine, main: Engine) -> dict[str, dict]:
-    """Возвращает {таблица: {"ru": строк, "main": строк, "dropped": строк}}.
+def residents(main: Connection) -> list[int]:
+    """Кто по правилу из residence.py хранится в базе РФ."""
+    rows = main.execute(select(Location.user_id, Location.country_code)).all()
+    return sorted(i for i, country in rows if home_region(country, 0, split.MAIN) == split.RU)
 
-    dropped — события статистики, владельца которых нет в users.
-    """
-    tables = Base.metadata.tables
-    with source.connect() as src:
-        everyone = set(src.scalars(select(tables["users"].c.telegram_id)))
-        locations = tables["locations"].c
-        ru_ids = set(
-            src.scalars(select(locations.user_id).where(locations.country_code == "RU"))
+
+def _rows_of(people: list[int]):
+    """(таблица, условие) для всех строк этих людей частями, порядок для вставки."""
+    anon = [anon_user_id(i) for i in people]
+    for columns, owners in ((OWNER_COLUMN, people), (ANON_OWNER_COLUMN, anon)):
+        for name, column in columns.items():
+            table = Base.metadata.tables[name]
+            for start in range(0, len(owners), CHUNK):
+                yield table, table.c[column].in_(owners[start : start + CHUNK])
+
+
+def _read(connection: Connection, table, condition) -> list[dict]:
+    query = select(table).where(condition).order_by(*table.primary_key.columns)
+    return [dict(row) for row in connection.execute(query).mappings()]
+
+
+def _prepare(ru: Connection, main: Connection) -> None:
+    """Таблицы и справочники в базе РФ, остатки прошлой попытки убрать."""
+    if ru.dialect.has_table(ru, "users"):
+        known = set(main.scalars(select(User.telegram_id)))
+        if set(ru.scalars(select(User.telegram_id))) - known:
+            raise RuntimeError("В базе РФ есть люди, которых нет в основной. Не трогаю её.")
+        # Базу ещё не делили, значит всё это неполная копия основной.
+        Base.metadata.drop_all(ru)
+    Base.metadata.create_all(ru)
+    ru.execute(text("DROP TABLE IF EXISTS alembic_version"))
+    ru.execute(text("CREATE TABLE alembic_version (version_num VARCHAR(32) PRIMARY KEY)"))
+    version = main.scalar(text("SELECT version_num FROM alembic_version"))
+    ru.execute(text("INSERT INTO alembic_version VALUES (:v)"), {"v": version})
+    split.sync_shared(main, ru)
+
+
+def do_split(main_engine: Engine, ru_engine: Engine) -> dict[str, int]:
+    """Перенести людей РФ. Возвращает, сколько строк уехало из каждой таблицы."""
+    moved = {name: 0 for name in (*OWNER_COLUMN, *ANON_OWNER_COLUMN)}
+    with main_engine.connect() as main:
+        # Никто не пишет в основную базу, пока люди переезжают.
+        main.exec_driver_sql("BEGIN IMMEDIATE")
+        people = residents(main)
+        with ru_engine.begin() as ru:
+            _prepare(ru, main)
+            for table, condition in _rows_of(people):
+                rows = _read(main, table, condition)
+                if rows:
+                    ru.execute(insert(table), rows)
+                    moved[table.name] += len(rows)
+        with ru_engine.connect() as ru:
+            for table, condition in _rows_of(people):
+                if _read(ru, table, condition) != _read(main, table, condition):
+                    raise RuntimeError(f"{table.name}: в базе РФ не то, что в основной")
+            total = ru.scalar(select(func.count()).select_from(User))
+            if total != len(people):
+                raise RuntimeError("В базе РФ лишние люди")
+        with ru_engine.begin() as ru:
+            today = utcnow().date()
+            if people:
+                ru.execute(
+                    insert(RuStay), [{"user_id": i, "started_on": today} for i in people]
+                )
+        # Последний шаг, всё или ничего: здесь база становится разделённой.
+        for table, condition in reversed(list(_rows_of(people))):
+            main.execute(delete(table).where(condition))
+        main.execute(
+            insert(RegionPerson),
+            [{"person_hash": split._seal(), "region": "sealed"}]
+            + [{"person_hash": split.person_hash(i), "region": split.RU} for i in people],
         )
-        version = Table("alembic_version", MetaData(), autoload_with=source)
+        main.commit()
+    return moved
 
-        targets = {"ru": (ru, ru_ids), "main": (main, everyone - ru_ids)}
-        report = {name: {"ru": 0, "main": 0} for name in tables}
-        for side, (engine, ids) in targets.items():
-            anon_ids = {anon_user_id(i) for i in ids}
-            if side == "main":
-                anon_ids.add("")  # события без человека, см. track_deletion
-            Base.metadata.create_all(engine, checkfirst=False)
-            version.create(engine)
-            with engine.begin() as dst:
-                dst.execute(insert(version), [dict(r) for r in src.execute(select(version)).mappings()])
-                for name in (*SHARED, *OWNER_COLUMN, *ANON_OWNER_COLUMN):
-                    table = tables[name]
-                    if name in SHARED:
-                        column, allowed = None, None
-                    elif name in OWNER_COLUMN:
-                        column, allowed = OWNER_COLUMN[name], ids
-                    else:
-                        column, allowed = ANON_OWNER_COLUMN[name], anon_ids
-                    for part in src.execute(select(table)).mappings().partitions(BATCH):
-                        rows = [dict(r) for r in part if column is None or r[column] in allowed]
-                        if rows:
-                            dst.execute(insert(table), rows)
-                            report[name][side] += len(rows)
-        for name, counts in report.items():
-            total = len(src.execute(select(tables[name])).all())
-            kept = counts["ru"] if name in SHARED else counts["ru"] + counts["main"]
-            counts["dropped"] = total - kept
-            if counts["dropped"] and name not in ANON_OWNER_COLUMN:
-                raise RuntimeError(f"{name}: потеряно строк — {counts['dropped']}")
-    return report
+
+def undo(main_engine: Engine) -> int:
+    """Собрать всех обратно. Можно прервать и запустить ещё раз."""
+    split.settle()
+    with split.ru_engine.connect() as ru:
+        people = ru.scalars(select(User.telegram_id)).all()
+    for telegram_id in people:
+        split.move_person(telegram_id, split.MAIN)
+    with main_engine.begin() as main:
+        left = main.scalar(
+            select(func.count()).select_from(RegionPerson).where(RegionPerson.region == split.RU)
+        )
+        if left:
+            raise RuntimeError("Не все люди вернулись из базы РФ")
+        main.execute(delete(RegionPerson))
+        main.execute(delete(RuStay))
+    return len(people)
+
+
+def _vacuum(main_engine: Engine) -> None:
+    """Файл пересобирается, чтобы от уехавших не осталось и пустых страниц."""
+    with main_engine.connect().execution_options(isolation_level="AUTOCOMMIT") as c:
+        c.exec_driver_sql("VACUUM")
+
+
+def _check(main_engine: Engine, ru_engine: Engine) -> None:
+    with ru_engine.connect() as ru:
+        ru.execute(text("SELECT 1"))
+    with main_engine.connect() as main:
+        total = main.scalar(select(func.count()).select_from(User))
+        people = residents(main)
+        abroad = set(people)
+        halves: dict[str, set[bool]] = {}
+        for link_id, owner in main.execute(select(FriendLink.link_id, FriendLink.owner_id)):
+            halves.setdefault(link_id, set()).add(owner in abroad)
+    across = sum(len(sides) == 2 for sides in halves.values())
+    print(f"Сервер РФ отвечает. Уедет людей: {len(people)} из {total}, "
+          f"дружб через границу: {across}.")
+    print("До SPLIT_REGIONS=on: уведомления в Роскомнадзор и политика уже обновлены?")
+
+
+def run() -> None:
+    action = settings.SPLIT_REGIONS
+    if action not in ("", "on", "undo"):
+        raise RuntimeError("SPLIT_REGIONS: можно on или undo")
+    if split.is_split(engine):
+        if action == "undo":
+            split.connect_regions()
+            print("Снова одна база, вернулось людей:", undo(engine))
+        return
+    if not settings.RU_DATABASE_URL:
+        if action == "on":
+            raise RuntimeError("Нет RU_DATABASE_URL: некуда переносить")
+        return
+    if not settings.ANALYTICS_SALT:
+        raise RuntimeError("Нет ANALYTICS_SALT: людей из РФ будет не узнать")
+    ru_engine = split.make_ru_engine()
+    _check(engine, ru_engine)
+    if action != "on":
+        return
+    if backup.enabled():
+        print("Копия перед разделением:", backup.make_copy())
+    elif settings.ENV != "dev":
+        raise RuntimeError("Хранилище копий не настроено (BACKUP_*), без копии не делю")
+    print("Разделено, уехало строк:", do_split(engine, ru_engine))
+    _vacuum(engine)
 
 
 def main() -> None:
-    ru_path, main_path = map(Path, sys.argv[1:3])
-    for path in (ru_path, main_path):
-        if path.exists():
-            sys.exit(f"{path} уже существует, не перезаписываю")
-    from src.config.settings import ANALYTICS_SALT
-    from src.db.base import engine
-
-    if not ANALYTICS_SALT:
-        sys.exit("Нет ANALYTICS_SALT: статистику не разделить")
-    report = split(
-        engine,
-        create_engine(f"sqlite:///{ru_path.as_posix()}"),
-        create_engine(f"sqlite:///{main_path.as_posix()}"),
-    )
-    print(f"{'таблица':<22}{'РФ':>8}{'остальные':>12}{'ничьи':>8}")
-    for name, counts in report.items():
-        print(f"{name:<22}{counts['ru']:>8}{counts['main']:>12}{counts['dropped']:>8}")
+    try:
+        run()
+    except Exception as error:
+        # Бот всё равно стартует: в каком он режиме, решает отметка в базе.
+        if settings.SENTRY_DSN:
+            sentry_sdk.init(
+                dsn=settings.SENTRY_DSN,
+                environment=settings.ENV,
+                include_local_variables=False,
+            )
+            sentry_sdk.capture_exception(error)
+        print(f"Разделение не сделано: {type(error).__name__}: {error}", file=sys.stderr)
 
 
 if __name__ == "__main__":
