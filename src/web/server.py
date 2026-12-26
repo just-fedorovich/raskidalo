@@ -12,6 +12,7 @@ from pathlib import Path
 
 import sentry_sdk
 from aiogram import Bot
+from aiogram.fsm.storage.base import BaseStorage
 from aiogram.types import MenuButtonDefault, MenuButtonWebApp, WebAppInfo
 from aiohttp import web
 from sqlalchemy.exc import DBAPIError
@@ -22,7 +23,7 @@ from src.db.base import SessionLocal
 from src.db.models import User
 from src.middlewares import UNAVAILABLE
 from src.web import api
-from src.web.api import BOT
+from src.web.api import BOT, STORAGE
 from src.web.auth import read_user
 
 log = logging.getLogger(__name__)
@@ -133,9 +134,10 @@ async def _healthz(request: web.Request) -> web.Response:
     return web.Response(text="ok")
 
 
-def create_app(bot: Bot) -> web.Application:
+def create_app(bot: Bot, storage: BaseStorage) -> web.Application:
     app = web.Application(middlewares=[guard], client_max_size=16 * 1024)
     app[BOT] = bot
+    app[STORAGE] = storage
     app[RECENT] = {}
     app.on_response_prepare.append(_headers)
     app.router.add_get("/healthz", _healthz)
@@ -160,13 +162,13 @@ async def _set_menu_button(bot: Bot) -> None:
         await bot.set_chat_menu_button(menu_button=MenuButtonDefault())
 
 
-async def start_webapp(bot: Bot) -> web.AppRunner | None:
+async def start_webapp(bot: Bot, storage: BaseStorage) -> web.AppRunner | None:
     """Поднять сервер, если он включён. Его поломка не должна ронять бота."""
     runner = None
     try:
         if WEBAPP_URL:
             # Адреса запросов в журнал не пишем: в них города.
-            runner = web.AppRunner(create_app(bot), access_log=None)
+            runner = web.AppRunner(create_app(bot, storage), access_log=None)
             await runner.setup()
             await web.TCPSite(runner, "0.0.0.0", PORT).start()
         await _set_menu_button(bot)

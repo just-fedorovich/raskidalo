@@ -25,6 +25,17 @@ _WEBAPP_ROWS = (
     else []
 )
 
+# Под картинкой-приветствием; None — webapp выключен.
+WELCOME_KB = (
+    InlineKeyboardMarkup(
+        inline_keyboard=[
+            [InlineKeyboardButton(text="📍 Начать", web_app=WebAppInfo(url=WEBAPP_URL))]
+        ]
+    )
+    if WEBAPP_URL
+    else None
+)
+
 MAIN_MENU_KB = InlineKeyboardMarkup(
     inline_keyboard=[
         *_WEBAPP_ROWS,

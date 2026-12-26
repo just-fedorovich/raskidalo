@@ -76,7 +76,7 @@ async def main() -> None:
     dp.include_router(trips_router)
     await set_commands(bot)
     jobs = asyncio.create_task(run_jobs(bot))
-    webapp = await start_webapp(bot)
+    webapp = await start_webapp(bot, dp.storage)
     try:
         await dp.start_polling(bot)
     finally:

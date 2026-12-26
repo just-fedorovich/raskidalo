@@ -72,7 +72,9 @@ async def cmd_start(
             await show_roll(message.bot, tg_user.id, roll, menu=False)
             await start_city_step(message, state)
         else:
-            await start_city_step(message, state, [hello, *opened])
+            # Позвал друг: на картинке не «привет», а «тебя уже ждут».
+            picture = "invited" if result in ("sent", "already_pending") else "hello"
+            await start_city_step(message, state, [hello, *opened], picture)
     elif roll:  # знакомому хватит списка отметившихся
         await show_roll(message.bot, tg_user.id, roll)
     else:

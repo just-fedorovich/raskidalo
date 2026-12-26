@@ -7,8 +7,12 @@ from unittest.mock import patch
 from tests import test_return_loop as base  # isort: skip
 
 from aiogram import Dispatcher
-from aiogram.methods import EditMessageText, GetMe, SendMessage, SetMyCommands
-from aiogram.types import CallbackQuery, Chat, Message, Update, User as TgUser
+from aiogram.exceptions import TelegramBadRequest
+from aiogram.methods import EditMessageText, GetMe, SendMessage, SendPhoto, SetMyCommands
+from aiogram.types import (
+    CallbackQuery, Chat, InlineKeyboardButton, InlineKeyboardMarkup, Message, Update,
+    User as TgUser, WebAppInfo,
+)
 
 from alembic import command
 from alembic.config import Config
@@ -29,9 +33,13 @@ NEW = 50
 
 
 class Telegram(FakeTelegram):
+    no_photos = False
+
     async def make_request(self, bot, method, timeout=None):
         if isinstance(method, GetMe):
             return TgUser(id=7, is_bot=True, first_name="R", username="TestBot")
+        if self.no_photos and isinstance(method, SendPhoto):
+            raise TelegramBadRequest(method=method, message="wrong file")
         return await super().make_request(bot, method, timeout)
 
 
@@ -87,7 +95,7 @@ class MenuTest(unittest.IsolatedAsyncioTestCase):
 
     def last(self, user_id: int) -> SendMessage:
         return [m for m in self.tg.calls
-                if isinstance(m, (SendMessage, EditMessageText)) and m.chat_id == user_id][-1]
+                if isinstance(m, (SendMessage, SendPhoto, EditMessageText)) and m.chat_id == user_id][-1]
 
     def city_of(self, user_id: int) -> int | None:
         with SessionLocal() as s:
@@ -97,13 +105,32 @@ class MenuTest(unittest.IsolatedAsyncioTestCase):
     async def test_newcomer_types_city_right_after_start(self) -> None:
         await self.send(NEW, "/start")
         self.assertEqual(len(self.tg.texts(NEW)), 1)
-        self.assertIn("Шаг 1 из 2", self.last(NEW).text)
+        self.assertIn("Шаг 1 из 2", self.tg.texts(NEW)[-1])
         self.assertTrue(self.last(NEW).reply_markup.keyboard[0][0].request_location)
         await self.send(NEW, "Хайфа")
         await self.tap(NEW, data(self.last(NEW).reply_markup)[0])
         self.assertEqual(self.city_of(NEW), HAIFA)
         self.assertIn("Шаг 2 из 2", self.last(NEW).text)
         self.assertEqual(self.last(NEW).reply_markup, ADD_KB)
+
+    async def test_welcome_picture_opens_the_map(self) -> None:
+        opens = InlineKeyboardMarkup(inline_keyboard=[[
+            InlineKeyboardButton(text="Начать", web_app=WebAppInfo(url="https://x.y"))]])
+        with patch.object(location, "WELCOME_KB", opens):
+            await self.send(NEW, "/start")
+        hello = self.last(NEW)
+        self.assertEqual(hello.photo.filename, "welcome_hello.png")
+        self.assertTrue(hello.photo.path.is_file())
+        self.assertEqual(hello.reply_markup, opens)
+        self.assertIn("Нажми «Начать»", hello.caption)
+        await self.send(NEW, "Хайфа")  # город по-прежнему можно написать
+        self.assertIn(f"pick_city:{HAIFA}", data(self.last(NEW).reply_markup))
+
+    async def test_question_survives_a_broken_picture(self) -> None:
+        self.tg.no_photos = True
+        await self.send(NEW, "/start")
+        self.assertIsInstance(self.last(NEW), SendMessage)
+        self.assertIn("Шаг 1 из 2", self.last(NEW).text)
 
     async def test_city_inside_a_sentence(self) -> None:
         await self.send(NEW, "/start")
@@ -127,7 +154,7 @@ class MenuTest(unittest.IsolatedAsyncioTestCase):
 
     async def test_start_repeats_the_unfinished_step(self) -> None:
         await self.send(ANYA, "/start")
-        self.assertIn("Шаг 1 из 2", self.last(ANYA).text)
+        self.assertIn("Шаг 1 из 2", self.tg.texts(ANYA)[-1])
         self.live_in(ANYA, HAIFA)
         await self.send(ANYA, "/start")
         self.assertIn("Шаг 2 из 2", self.last(ANYA).text)
@@ -145,8 +172,9 @@ class MenuTest(unittest.IsolatedAsyncioTestCase):
         with SessionLocal.begin() as s:
             token = get_or_create_token(s, ANYA)
         await self.send(NEW, f"/start {token}")
-        self.assertIn("Заявка в друзья ушла", self.last(NEW).text)
-        self.assertIn("Шаг 1 из 2", self.last(NEW).text)
+        self.assertIn("Заявка в друзья ушла", self.tg.texts(NEW)[-1])
+        self.assertEqual(self.last(NEW).photo.filename, "welcome_invited.png")
+        self.assertIn("Шаг 1 из 2", self.tg.texts(NEW)[-1])
         self.assertIn(f"fr_accept:{NEW}", data(self.last(ANYA).reply_markup))
         await self.tap(NEW, f"pick_city:{HAIFA}")
         self.assertIn("Заявка другу уже ушла", self.last(NEW).text)

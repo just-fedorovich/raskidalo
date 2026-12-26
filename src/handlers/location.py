@@ -1,10 +1,14 @@
 ﻿from collections.abc import Sequence
+from pathlib import Path
 
 from aiogram import F, Router
+from aiogram.exceptions import TelegramBadRequest, TelegramNetworkError
 from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
+from aiogram.fsm.storage.base import BaseStorage, StorageKey
 from aiogram.types import (
     CallbackQuery,
+    FSInputFile,
     InlineKeyboardButton,
     InlineKeyboardMarkup,
     KeyboardButton,
@@ -18,7 +22,7 @@ from src.db.models import City
 from src.handlers.menu import next_step
 from src.handlers.nearby import who_is_here
 from src.handlers.trips import trip_typed
-from src.keyboards import MAIN_MENU_KB
+from src.keyboards import MAIN_MENU_KB, WELCOME_KB
 from src.services.analytics import track
 from src.services.cities import city_label, find_places, nearest_cities, search_cities
 from src.services.clock import utcnow
@@ -29,6 +33,8 @@ from src.services.users import update_name
 from src.services.viewing import my_city
 
 router = Router()
+
+PICTURES = Path(__file__).resolve().parent.parent / "assets" / "onboarding"
 
 # Telegram отдаёт координаты только через reply-кнопку с request_location
 # (inline-кнопки так не умеют), и только с телефона.
@@ -59,17 +65,43 @@ def _city_buttons(session, cities) -> list[list[InlineKeyboardButton]]:
 
 
 async def start_city_step(
-    message: Message, state: FSMContext, before: Sequence[str] = ()
+    message: Message,
+    state: FSMContext,
+    before: Sequence[str] = (),
+    picture: str = "hello",
 ) -> None:
-    """Первый шаг новичка: вопрос сразу, без кнопки «Указать город»."""
+    """Первый шаг новичка: вопрос сразу, без кнопки «Указать город».
+
+    Кнопка на картинке открывает экраны первого входа в webapp. Город можно
+    и просто написать: экраны никому не обязательны.
+    """
     await state.set_state(SetCity.waiting_for_city)
-    parts = [
-        *before,
-        "Шаг 1 из 2. Где ты сейчас? Напиши город или нажми кнопку внизу, "
-        "чтобы отправить геопозицию с телефона.",
-        "Увидят только взаимные друзья, и только страну и город.",
-    ]
-    await message.answer("\n\n".join(parts), reply_markup=SHARE_LOCATION_KB)
+    how = (
+        "Нажми «Начать» или просто напиши город сюда."
+        if WELCOME_KB
+        else "Напиши город или нажми кнопку внизу, чтобы отправить геопозицию с телефона."
+    )
+    text = "\n\n".join(
+        [
+            *before,
+            f"Шаг 1 из 2. Где ты сейчас? {how}",
+            "Увидят только взаимные друзья, и только страну и город.",
+        ]
+    )
+    kb = WELCOME_KB or SHARE_LOCATION_KB
+    try:
+        await message.answer_photo(
+            FSInputFile(PICTURES / f"welcome_{picture}.png"), caption=text, reply_markup=kb
+        )
+    except (TelegramBadRequest, TelegramNetworkError):
+        await message.answer(text, reply_markup=kb)  # вопрос важнее картинки
+
+
+async def forget_city_question(storage: BaseStorage, bot_id: int, user_id: int) -> None:
+    """Город указали на карте: следующее сообщение в чате уже не ответ про город."""
+    key = StorageKey(bot_id=bot_id, chat_id=user_id, user_id=user_id)
+    if await storage.get_state(key) == SetCity.waiting_for_city.state:
+        await storage.set_state(key, None)
 
 
 @router.callback_query(F.data == "set_city")

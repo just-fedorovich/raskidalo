@@ -67,9 +67,10 @@ class FakeTelegram(BaseSession):
 
     def texts(self, chat_id: int) -> list[str]:
         return [
-            m.text
+            text
             for m in self.calls
-            if getattr(m, "text", None) and getattr(m, "chat_id", None) == chat_id
+            if getattr(m, "chat_id", None) == chat_id
+            and (text := getattr(m, "text", None) or getattr(m, "caption", None))
         ]
 
 

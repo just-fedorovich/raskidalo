@@ -13,6 +13,8 @@ from urllib.parse import urlencode
 from tests.test_return_loop import FakeTelegram  # isort: skip
 
 from aiogram import Bot
+from aiogram.fsm.storage.base import StorageKey
+from aiogram.fsm.storage.memory import MemoryStorage
 from aiogram.methods import (
     GetChatMenuButton,
     GetMe,
@@ -37,6 +39,7 @@ from alembic.config import Config
 
 from src.db.base import SessionLocal
 from src.db.models import City, Country, FriendLink, Location, Trip, User, VisibilitySettings
+from src.handlers.location import SetCity
 from src.services import cities
 from src.services.clock import utcnow
 from src.services.friends import add_link, get_friendship
@@ -116,7 +119,8 @@ class WebappTest(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self) -> None:
         self.tg = Telegram()
         self.bot = Bot(TOKEN, session=self.tg)
-        self.client = TestClient(TestServer(create_app(self.bot)))
+        self.storage = MemoryStorage()
+        self.client = TestClient(TestServer(create_app(self.bot, self.storage)))
         await self.client.start_server()
         self.addAsyncCleanup(self.client.close)
         pause = patch("src.jobs.SEND_PAUSE_SECONDS", 0)
@@ -247,6 +251,29 @@ class WebappTest(unittest.IsolatedAsyncioTestCase):
         home = await self.call("POST", "/api/city/confirm", city_id=TBILISI)
         self.assertEqual(home["ago"], "только что")
 
+    async def test_first_city_closes_the_question_in_chat(self) -> None:
+        with SessionLocal.begin() as s:
+            s.delete(s.get(Location, GLEB))
+        key = StorageKey(bot_id=self.bot.id, chat_id=GLEB, user_id=GLEB)
+        await self.storage.set_state(key, SetCity.waiting_for_city)
+        home = await self.call("GET", "/api/home", GLEB)
+        self.assertEqual((home["city"], home["asked"]), (None, False))
+        await self.call("POST", "/api/city", GLEB, city_id=ROME)
+        self.assertIsNone(await self.storage.get_state(key))
+        (note,) = [m for m in self.tg.calls if isinstance(m, SendMessage)]
+        self.assertEqual(note.chat_id, GLEB)
+        self.assertIn("Рим, Италия", note.text)
+        self.assertIn("Шаг 2 из 2", note.text)
+        await self.storage.set_state(key, "Other:state")
+        await self.call("POST", "/api/city", GLEB, city_id=MOSCOW)
+        self.assertEqual(await self.storage.get_state(key), "Other:state", "чужой диалог не трогаем")
+        self.assertEqual(len([m for m in self.tg.calls if isinstance(m, SendMessage)]), 1)
+
+    async def test_asked_is_my_own_unanswered_request(self) -> None:
+        self.befriend(GLEB, ANYA, "pending")
+        self.assertTrue((await self.call("GET", "/api/home", GLEB))["asked"])
+        self.assertFalse((await self.call("GET", "/api/home", ANYA))["asked"])
+
     async def test_settings(self) -> None:
         self.hide(ANYA, level="none")
         self.assertEqual((await self.call("GET", "/api/home"))["settings"]["see"], "none")
@@ -374,13 +401,13 @@ class WebappTest(unittest.IsolatedAsyncioTestCase):
     async def test_switch(self) -> None:
         """Без WEBAPP_URL нет ни сервера, ни кнопки; выключение убирает кнопку."""
         with patch.object(server, "WEBAPP_URL", ""):
-            self.assertIsNone(await server.start_webapp(self.bot))
+            self.assertIsNone(await server.start_webapp(self.bot, self.storage))
             self.assertFalse([m for m in self.tg.calls if isinstance(m, SetChatMenuButton)])
             self.tg.menu = MenuButtonWebApp(text="Карта", web_app=WebAppInfo(url="https://x.y"))
-            await server.start_webapp(self.bot)
+            await server.start_webapp(self.bot, self.storage)
             self.assertIsInstance(self.tg.calls[-1].menu_button, MenuButtonDefault)
         with patch.object(server, "WEBAPP_URL", "https://x.y"), patch.object(server, "PORT", 0):
-            runner = await server.start_webapp(self.bot)
+            runner = await server.start_webapp(self.bot, self.storage)
             self.addAsyncCleanup(runner.cleanup)
             self.assertEqual(self.tg.calls[-1].menu_button.web_app.url, "https://x.y")
 
@@ -389,4 +416,4 @@ class WebappTest(unittest.IsolatedAsyncioTestCase):
         with patch.object(server, "WEBAPP_URL", "https://x.y"), patch.object(
             server.web.TCPSite, "start", side_effect=OSError("порт занят")
         ), self.assertLogs("src.web.server", "ERROR"):
-            await server.start_webapp(self.bot)
+            await server.start_webapp(self.bot, self.storage)
