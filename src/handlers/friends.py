@@ -183,7 +183,7 @@ async def ask_username(callback: CallbackQuery, state: FSMContext) -> None:
     if callback.message is not None:
         await callback.message.answer(
             "Кого добавить? Нажми кнопку внизу и отметь до 10 своих из Telegram.\n\n"
-            "Ещё можно прислать @username или карточку контакта. "
+            "Ещё можно прислать username или карточку контакта. "
             "Номера и имена тех, кого в Раскидало нет, я не сохраняю.",
             reply_markup=PICK_KB,
         )
@@ -241,7 +241,7 @@ async def username_typed(message: Message, state: FSMContext) -> None:
     if not people:
         await message.answer(
             "Такого пользователя в Раскидало пока не видно. Позови его кнопкой "
-            "«📨 Позвать друга» в меню или пришли другой @username. "
+            "«📨 Позвать друга» в меню или пришли другой username. "
             "Выйти из режима добавления: /start."
         )
         return

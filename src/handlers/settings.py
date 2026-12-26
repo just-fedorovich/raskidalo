@@ -36,7 +36,7 @@ def _menu(settings) -> tuple[str, InlineKeyboardMarkup]:
         f"🕶 Режим невидимки: {invisible}\n"
         f"🔔 Сообщать, когда мы с другом окажемся в одном городе: {nearby}\n"
         f"🗓 Раз в месяц спрашивать, там ли я ещё: {ask}\n"
-        f"🔎 Меня можно найти по @username и в контактах Telegram: {findable}\n\n"
+        f"🔎 Меня можно найти по username и в контактах Telegram: {findable}\n\n"
         "Нажми на пункт, чтобы переключить."
     )
     kb = InlineKeyboardMarkup(
@@ -53,7 +53,7 @@ def _menu(settings) -> tuple[str, InlineKeyboardMarkup]:
             ],
             [
                 InlineKeyboardButton(
-                    text=f"🕶 Невидимка: {invisible}", callback_data="st_invis"
+                    text=f"🕶 Невидимка: {'вкл' if settings.invisible_mode else 'выкл'}", callback_data="st_invis"
                 )
             ],
             [

@@ -70,7 +70,8 @@ async def cmd_start(
         kb = MAIN_MENU_KB
     if result is not None:
         text = f"{text}\n\n{OPENED_LINES[result]}"
-    await message.answer(text, reply_markup=kb)
+    if is_new or not roll:  # знакомому хватит списка отметившихся
+        await message.answer(text, reply_markup=kb)
     if roll:
         await show_roll(message.bot, tg_user.id, roll)
     if result is not None:

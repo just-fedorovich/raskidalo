@@ -30,6 +30,14 @@ class ThrottleMiddleware(BaseMiddleware):
         if message is not None and message.contact is not None:
             # Несколько карточек контактов приходят разом (Этап 14).
             return await handler(event, data)
+        if (
+            message is not None
+            and message.chat.type != "private"
+            and not (message.text or "").startswith("/")
+        ):
+            # «Бота добавили» приходит вместе с /start и не должно его съесть.
+            # На сами сообщения чата бот не отвечает.
+            return await handler(event, data)
         user = data.get("event_from_user")
         if user is not None:
             now = time.monotonic()

@@ -249,6 +249,7 @@ class ContactsTest(unittest.IsolatedAsyncioTestCase):
     async def test_roll(self) -> None:
         await self.enter_from_chat(ANYA)
         self.assertIn("пока первый", self.tg.texts(ANYA)[-1])
+        self.assertEqual(len(self.tg.texts(ANYA)), 1, "без второго приветствия")
         await self.enter_from_chat(GHOST)  # новичок: заодно регистрируется
         shown = self.tg.texts(GHOST)[-1]
         self.assertIn("Аня", shown)
@@ -306,6 +307,16 @@ class ContactsTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(self.tg.texts(CHAT)), 1)
         with SessionLocal() as s:
             self.assertIsNone(s.get(User, GHOST), "в чате никого не регистрируем")
+
+    async def test_start_is_heard_right_after_bot_was_added(self) -> None:
+        group = Chat(id=CHAT, type="group")
+        newcomer = 555  # антиспам его ещё не видел
+        with patch("src.middlewares.WINDOW_SECONDS", 60):
+            await self.send(newcomer, chat=group, new_chat_members=[
+                TgUser(id=7, is_bot=True, first_name="R", username="TestBot")])
+            await self.send(newcomer, chat=group, text="/start@TestBot roll")
+            await self.send(newcomer, chat=group, text="/start@TestBot roll")
+        self.assertEqual(len(self.tg.texts(CHAT)), 1)
 
     async def test_menu_and_share_buttons(self) -> None:
         await self.tap(ANYA, "roll")
