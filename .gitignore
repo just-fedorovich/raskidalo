@@ -25,4 +25,7 @@ __pycache__/
 Thumbs.db
 
 # Логи
-*.logbackups/
+*.log
+
+# Дампы БД (данные пользователей)
+backups/
