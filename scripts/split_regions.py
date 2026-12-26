@@ -20,20 +20,19 @@ from sqlalchemy import Connection, Engine, delete, func, insert, select, text
 from src.config import settings
 from src.db import split
 from src.db.base import Base, engine
-from src.db.models import FriendLink, Location, RegionPerson, RuStay, User
+from src.db.models import FriendLink, RegionPerson, User
 from src.db.regions import ANON_OWNER_COLUMN, OWNER_COLUMN
 from src.services import backup
 from src.services.analytics import anon_user_id
 from src.services.clock import utcnow
-from src.services.residence import home_region
+from src.services.residence import homes
 
 CHUNK = 500
 
 
 def residents(main: Connection) -> list[int]:
     """Кто по правилу из residence.py хранится в базе РФ."""
-    rows = main.execute(select(Location.user_id, Location.country_code)).all()
-    return sorted(i for i, country in rows if home_region(country, 0, split.MAIN) == split.RU)
+    return sorted(i for i, home in homes(main, utcnow().date()).items() if home == split.RU)
 
 
 def _rows_of(people: list[int]):
@@ -88,12 +87,6 @@ def do_split(main_engine: Engine, ru_engine: Engine) -> dict[str, int]:
             total = ru.scalar(select(func.count()).select_from(User))
             if total != len(people):
                 raise RuntimeError("В базе РФ лишние люди")
-        with ru_engine.begin() as ru:
-            today = utcnow().date()
-            if people:
-                ru.execute(
-                    insert(RuStay), [{"user_id": i, "started_on": today} for i in people]
-                )
         # Последний шаг, всё или ничего: здесь база становится разделённой.
         for table, condition in reversed(list(_rows_of(people))):
             main.execute(delete(table).where(condition))
@@ -120,7 +113,6 @@ def undo(main_engine: Engine) -> int:
         if left:
             raise RuntimeError("Не все люди вернулись из базы РФ")
         main.execute(delete(RegionPerson))
-        main.execute(delete(RuStay))
     return len(people)
 
 
