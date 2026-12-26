@@ -134,7 +134,7 @@ async def remind_trips(bot: Bot) -> None:
 
 
 async def backup_database(bot: Bot) -> None:
-    """Раз в сутки — копия базы в хранилище Railway (ADR-21)."""
+    """Раз в сутки — копия базы в хранилище Railway (ADR-22)."""
     # В потоке: выгрузка не должна задерживать ответы бота.
     await asyncio.to_thread(backup_if_due)
 

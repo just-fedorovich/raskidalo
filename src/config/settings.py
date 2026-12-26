@@ -18,7 +18,7 @@ DATABASE_URL = os.getenv("DATABASE_URL", "sqlite:///./raskidalo.sqlite")
 # Секрет для анонимизации telegram_id в аналитике (Этап 2).
 ANALYTICS_SALT = os.getenv("ANALYTICS_SALT", "")
 
-# Хранилище копий базы (ADR-21). Заданы только на проде, на компьютере пусто.
+# Хранилище копий базы (ADR-22). Заданы только на проде, на компьютере пусто.
 BACKUP_BUCKET = os.getenv("BACKUP_BUCKET", "")
 BACKUP_ENDPOINT = os.getenv("BACKUP_ENDPOINT", "")
 BACKUP_REGION = os.getenv("BACKUP_REGION", "") or "auto"
