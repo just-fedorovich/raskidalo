@@ -1,11 +1,10 @@
-"""Разделить базу на две: люди из РФ и все остальные (ADR-23).
+"""Разделить базу на две: люди в городах РФ и все остальные (ADR-23, ADR-25).
 
 Исходная база (DATABASE_URL) только читается. Обе новые базы создаются
 с нуля, поэтому в них нет следов удалённых строк.
 
-Запуск: python -m scripts.split_regions ru_ids.txt ru.sqlite main.sqlite
-ru_ids.txt — telegram_id людей из РФ, по одному в строке. Это персональные
-данные: файл держать на зашифрованном диске и удалить после разделения.
+Запуск: python -m scripts.split_regions ru.sqlite main.sqlite
+Сторону определяет текущий город. Кто город не указал — в основной базе.
 """
 
 import sys
@@ -21,7 +20,7 @@ from src.services.analytics import anon_user_id
 BATCH = 1000
 
 
-def split(source: Engine, ru_ids: set[int], ru: Engine, main: Engine) -> dict[str, dict]:
+def split(source: Engine, ru: Engine, main: Engine) -> dict[str, dict]:
     """Возвращает {таблица: {"ru": строк, "main": строк, "dropped": строк}}.
 
     dropped — события статистики, владельца которых нет в users.
@@ -29,9 +28,10 @@ def split(source: Engine, ru_ids: set[int], ru: Engine, main: Engine) -> dict[st
     tables = Base.metadata.tables
     with source.connect() as src:
         everyone = set(src.scalars(select(tables["users"].c.telegram_id)))
-        unknown = ru_ids - everyone
-        if unknown:
-            raise ValueError(f"В базе нет {len(unknown)} id из списка РФ")
+        locations = tables["locations"].c
+        ru_ids = set(
+            src.scalars(select(locations.user_id).where(locations.country_code == "RU"))
+        )
         version = Table("alembic_version", MetaData(), autoload_with=source)
 
         targets = {"ru": (ru, ru_ids), "main": (main, everyone - ru_ids)}
@@ -67,7 +67,7 @@ def split(source: Engine, ru_ids: set[int], ru: Engine, main: Engine) -> dict[st
 
 
 def main() -> None:
-    ids_path, ru_path, main_path = map(Path, sys.argv[1:4])
+    ru_path, main_path = map(Path, sys.argv[1:3])
     for path in (ru_path, main_path):
         if path.exists():
             sys.exit(f"{path} уже существует, не перезаписываю")
@@ -78,7 +78,6 @@ def main() -> None:
         sys.exit("Нет ANALYTICS_SALT: статистику не разделить")
     report = split(
         engine,
-        {int(line) for line in ids_path.read_text().split()},
         create_engine(f"sqlite:///{ru_path.as_posix()}"),
         create_engine(f"sqlite:///{main_path.as_posix()}"),
     )
