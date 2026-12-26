@@ -12,6 +12,7 @@ from aiogram.utils.deep_linking import create_start_link
 
 from src.db.base import SessionLocal
 from src.handlers.friends import _display, _request_kb
+from src.handlers.nearby import new_friend_line
 from src.services.invites import get_or_create_token
 
 router = Router()
@@ -55,7 +56,9 @@ async def notify_inviter(
         )
         kb = _request_kb(guest.id)
     else:
-        text = f"🤝 Вы с {label} теперь друзья!"
+        with SessionLocal() as session:
+            line = new_friend_line(session, inviter_id, guest.id)
+        text = f"🤝 Вы с {label} теперь друзья!{line}"
         kb = None
     try:
         await bot.send_message(inviter_id, text, reply_markup=kb)

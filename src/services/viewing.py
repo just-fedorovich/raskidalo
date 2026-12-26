@@ -40,7 +40,7 @@ def _me(session: Session, telegram_id: int) -> User | None:
     ).scalar_one_or_none()
 
 
-def _friend_ids(session: Session, me_id: int) -> list[int]:
+def friend_ids(session: Session, me_id: int) -> list[int]:
     rows = session.execute(
         select(Friendship).where(
             Friendship.status == "mutual",
@@ -50,7 +50,7 @@ def _friend_ids(session: Session, me_id: int) -> list[int]:
     return [f.user_b_id if f.user_a_id == me_id else f.user_a_id for f in rows]
 
 
-def _view(session: Session, user: User) -> FriendView:
+def view_user(session: Session, user: User) -> FriendView:
     vis = session.get(VisibilitySettings, user.telegram_id)
     if vis is not None and (vis.invisible_mode or vis.level == "none"):
         return FriendView(user, None, None, None, None)
@@ -75,11 +75,11 @@ def _friend_views(session: Session, me_telegram_id: int) -> list[FriendView]:
     me = _me(session, me_telegram_id)
     if me is None:
         return []
-    ids = _friend_ids(session, me.telegram_id)
+    ids = friend_ids(session, me.telegram_id)
     if not ids:
         return []
     users = session.execute(select(User).where(User.telegram_id.in_(ids))).scalars()
-    return [_view(session, u) for u in users]
+    return [view_user(session, u) for u in users]
 
 
 def my_city(session: Session, telegram_id: int) -> City | None:

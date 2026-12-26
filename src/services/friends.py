@@ -57,6 +57,7 @@ def send_request(
         return "already_pending"
     # Встречная заявка = взаимное согласие (ADR-12).
     existing.status = "mutual"
+    existing.mutual_at_utc = utcnow()
     return "auto_mutual"
 
 
@@ -66,6 +67,7 @@ def accept_request(session: Session, user_id: int, from_id: int) -> bool:
     if friendship is None or friendship.status != "pending":
         return False
     friendship.status = "mutual"
+    friendship.mutual_at_utc = utcnow()
     return True
 
 

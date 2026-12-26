@@ -26,11 +26,15 @@ def _menu(settings) -> tuple[str, InlineKeyboardMarkup]:
     level = LEVEL_LABELS.get(settings.level, settings.level)
     gran = GRAN_LABELS.get(settings.granularity, settings.granularity)
     invisible = "включён" if settings.invisible_mode else "выключен"
+    nearby = "вкл" if settings.notify_nearby else "выкл"
+    ask = "вкл" if settings.ask_city else "выкл"
     text = (
-        "⚙️ Настройки приватности\n\n"
+        "⚙️ Настройки\n\n"
         f"👀 Кто видит мою локацию: {level}\n"
         f"🗺 Что именно видно: {gran}\n"
-        f"🕶 Режим невидимки: {invisible}\n\n"
+        f"🕶 Режим невидимки: {invisible}\n"
+        f"🔔 Сообщать, когда друг приехал в мой город: {nearby}\n"
+        f"🗓 Раз в месяц спрашивать, там ли я ещё: {ask}\n\n"
         "Нажми на пункт, чтобы переключить."
     )
     kb = InlineKeyboardMarkup(
@@ -48,6 +52,16 @@ def _menu(settings) -> tuple[str, InlineKeyboardMarkup]:
             [
                 InlineKeyboardButton(
                     text=f"🕶 Невидимка: {invisible}", callback_data="st_invis"
+                )
+            ],
+            [
+                InlineKeyboardButton(
+                    text=f"🔔 Друг в моём городе: {nearby}", callback_data="st_nearby"
+                )
+            ],
+            [
+                InlineKeyboardButton(
+                    text=f"🗓 Вопрос про город: {ask}", callback_data="st_ask"
                 )
             ],
             [InlineKeyboardButton(text="⬅️ В меню", callback_data="st_back")],
@@ -73,7 +87,7 @@ async def _switch(callback: CallbackQuery, field: str) -> None:
         elif field == "granularity":
             settings.granularity = NEXT_GRAN.get(settings.granularity, "country_city")
         else:
-            settings.invisible_mode = not settings.invisible_mode
+            setattr(settings, field, not getattr(settings, field))
         track(session, "settings_changed", callback.from_user.id, {"field": field})
         text, kb = _menu(settings)
     if callback.message is not None:
@@ -98,6 +112,16 @@ async def switch_granularity(callback: CallbackQuery) -> None:
 @router.callback_query(F.data == "st_invis")
 async def switch_invisible(callback: CallbackQuery) -> None:
     await _switch(callback, "invisible_mode")
+
+
+@router.callback_query(F.data == "st_nearby")
+async def switch_nearby(callback: CallbackQuery) -> None:
+    await _switch(callback, "notify_nearby")
+
+
+@router.callback_query(F.data == "st_ask")
+async def switch_ask(callback: CallbackQuery) -> None:
+    await _switch(callback, "ask_city")
 
 
 @router.callback_query(F.data == "st_back")

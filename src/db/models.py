@@ -9,6 +9,7 @@ from sqlalchemy import (
     ForeignKey,
     Integer,
     String,
+    true,
 )
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -52,6 +53,11 @@ class Location(Base):
     country_code: Mapped[str] = mapped_column(ForeignKey("countries.code"))
     city_id: Mapped[int] = mapped_column(ForeignKey("cities.id"))
     updated_at_utc: Mapped[datetime] = mapped_column(DateTime)
+    # Этап 10: когда сообщить друзьям о новом городе, какой город уже
+    # объявлен и когда последний раз спрашивали «ты всё ещё в X?».
+    announce_at_utc: Mapped[datetime | None] = mapped_column(DateTime)
+    announced_city_id: Mapped[int | None] = mapped_column(Integer)
+    last_check_at_utc: Mapped[datetime | None] = mapped_column(DateTime)
 
 
 class Friendship(Base):
@@ -65,6 +71,7 @@ class Friendship(Base):
     status: Mapped[str] = mapped_column(String(16), default="pending")
     source: Mapped[str | None] = mapped_column(String(16))
     created_at_utc: Mapped[datetime] = mapped_column(DateTime)
+    mutual_at_utc: Mapped[datetime | None] = mapped_column(DateTime)
 
 
 class VisibilitySettings(Base):
@@ -75,6 +82,8 @@ class VisibilitySettings(Base):
     level: Mapped[str] = mapped_column(String(16), default="friends")
     granularity: Mapped[str] = mapped_column(String(16), default="country_city")
     invisible_mode: Mapped[bool] = mapped_column(Boolean, default=False)
+    notify_nearby: Mapped[bool] = mapped_column(Boolean, default=True, server_default=true())
+    ask_city: Mapped[bool] = mapped_column(Boolean, default=True, server_default=true())
 
 
 class AnalyticsEvent(Base):
