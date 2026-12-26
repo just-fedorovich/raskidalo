@@ -1,30 +1,62 @@
-﻿from aiogram import F, Router
+﻿from datetime import datetime, timedelta
+
+from aiogram import Bot, F, Router
 from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
 from aiogram.types import (
     CallbackQuery,
     InlineKeyboardButton,
     InlineKeyboardMarkup,
+    KeyboardButton,
+    KeyboardButtonRequestUsers,
     Message,
+    ReplyKeyboardMarkup,
+    ReplyKeyboardRemove,
+    User as TgUser,
 )
 
 from src.db.base import SessionLocal
 from src.db.models import User
 from src.handlers.nearby import new_friend_line
+from src.jobs import notify
 from src.keyboards import MAIN_MENU_KB
 from src.services.invites import via_payload
 from src.services.analytics import track
+from src.services.clock import utcnow
 from src.services.friends import (
     accept_request,
+    block_requests,
+    can_find,
     decline_request,
     find_user_by_username,
+    incoming_before,
     incoming_requests,
     list_friends,
     remove_friend,
-    send_request,
+    request_by_id,
 )
 
 router = Router()
+
+PICK_KB = ReplyKeyboardMarkup(
+    keyboard=[
+        [
+            KeyboardButton(
+                text="👥 Выбрать из Telegram",
+                request_users=KeyboardButtonRequestUsers(
+                    request_id=1,
+                    user_is_bot=False,
+                    max_quantity=10,
+                    request_name=True,
+                    request_username=True,
+                ),
+            )
+        ]
+    ],
+    resize_keyboard=True,
+    one_time_keyboard=True,
+)
+EPOCH = datetime(1970, 1, 1)
 
 
 class AddFriend(StatesGroup):
@@ -46,9 +78,103 @@ def _request_kb(from_id: int) -> InlineKeyboardMarkup:
                 InlineKeyboardButton(
                     text="❌ Отклонить", callback_data=f"fr_decline:{from_id}"
                 ),
-            ]
+            ],
+            [
+                InlineKeyboardButton(
+                    text="🚫 Больше не получать от этого человека",
+                    callback_data=f"fr_block:{from_id}",
+                )
+            ],
         ]
     )
+
+
+async def request_people(
+    bot: Bot, me: TgUser, people: dict[int, str], via: str | None, by_mark: bool = False
+) -> dict[int, str]:
+    """Отправить заявки и уведомить адресатов. people: id -> имя.
+
+    Возвращает результат для каждого id, см. services.friends.request_by_id.
+    """
+    results: dict[int, str] = {}
+    outgoing = []
+    me_label = _display(me.first_name, me.username)
+    with SessionLocal.begin() as session:
+        for target_id in people:
+            result = request_by_id(session, me.id, target_id, via, by_mark)
+            results[target_id] = result
+            if result == "sent":
+                track(session, "friend_request_sent", me.id, {"via": via} if via else None)
+                outgoing.append(
+                    (
+                        target_id,
+                        f"👋 {me_label} хочет добавить тебя в друзья в Раскидало.",
+                        _request_kb(me.id),
+                    )
+                )
+            elif result == "auto_mutual":
+                track(
+                    session,
+                    "friend_request_accepted",
+                    me.id,
+                    via_payload(session, me.id, target_id),
+                )
+                line = new_friend_line(session, target_id, me.id)
+                outgoing.append((target_id, f"🤝 Вы с {me_label} теперь друзья!{line}", None))
+    for target_id, text, kb in outgoing:
+        await notify(bot, target_id, text, kb)
+    return results
+
+
+RESULT_LINES = {
+    "sent": "📨 Заявка ушла",
+    "auto_mutual": "🤝 Теперь вы друзья",
+    "already_mutual": "✅ Уже друзья",
+    "already_pending": "⏳ Заявка уже отправлена, ждём ответа",
+    "limit": "🛑 На сегодня заявок хватит, продолжи завтра",
+    "self": "🙂 Себя добавить нельзя",
+    "not_found": "👋 В Раскидало пока не видно",
+}
+
+
+def _summary(me_id: int, people: dict[int, str], results: dict[int, str]) -> str:
+    lines = []
+    for result, title in RESULT_LINES.items():
+        names = [people[i] for i in people if results[i] == result]
+        if names:
+            lines.append(f"{title}: {', '.join(names)}.")
+    with SessionLocal() as session:
+        for target_id, result in results.items():
+            if result == "auto_mutual":
+                lines.append(new_friend_line(session, me_id, target_id).strip())
+    return "\n".join(line for line in lines if line)
+
+
+async def _add_and_report(message: Message, people: dict[int, str], via: str | None) -> None:
+    me = message.from_user
+    results = await request_people(message.bot, me, people, via)
+    # Одним сообщением нельзя и убрать нижнюю клавиатуру, и показать меню (UX-4).
+    await message.answer(
+        _summary(me.id, people, results), reply_markup=ReplyKeyboardRemove()
+    )
+    if "not_found" in results.values():
+        await message.answer(
+            "Кого не видно, тех позови сам: я первым писать людям не могу. "
+            "Откроет ссылку, и тебе придёт заявка.",
+            reply_markup=InlineKeyboardMarkup(
+                inline_keyboard=[
+                    [InlineKeyboardButton(text="📨 Позвать по ссылке", callback_data="invite")]
+                ]
+            ),
+        )
+    else:
+        await message.answer("Что дальше?", reply_markup=MAIN_MENU_KB)
+
+
+def _is_registered(user_id: int) -> bool:
+    with SessionLocal() as session:
+        user = session.get(User, user_id)
+        return user is not None and user.deleted_at_utc is None
 
 
 @router.callback_query(F.data == "add_friend")
@@ -56,82 +182,71 @@ async def ask_username(callback: CallbackQuery, state: FSMContext) -> None:
     await state.set_state(AddFriend.waiting_for_username)
     if callback.message is not None:
         await callback.message.answer(
-            "Кого добавить? Пришли @username друга — как в его профиле Telegram."
+            "Кого добавить? Нажми кнопку внизу и отметь до 10 своих из Telegram.\n\n"
+            "Ещё можно прислать username или карточку контакта. "
+            "Номера и имена тех, кого в Раскидало нет, я не сохраняю.",
+            reply_markup=PICK_KB,
         )
     await callback.answer()
+
+
+@router.message(F.chat.type == "private", F.users_shared)
+async def friends_picked(message: Message, state: FSMContext) -> None:
+    if message.from_user is None or message.users_shared is None:
+        return
+    await state.clear()
+    if not _is_registered(message.from_user.id):
+        await message.answer("Сначала нажми /start.")
+        return
+    people = {
+        u.user_id: _display(u.first_name, u.username) for u in message.users_shared.users
+    }
+    await _add_and_report(message, people, "picker")
+
+
+@router.message(F.chat.type == "private", F.contact)
+async def contact_sent(message: Message) -> None:
+    """Карточка из телефонной книжки: берём Telegram ID, номер не храним."""
+    contact = message.contact
+    if message.from_user is None or contact is None:
+        return
+    if not _is_registered(message.from_user.id):
+        await message.answer("Сначала нажми /start.")
+        return
+    if contact.user_id is None:
+        await message.answer(
+            f"В карточке «{contact.first_name}» нет аккаунта Telegram. "
+            "Позови этого человека по личной ссылке.",
+            reply_markup=InlineKeyboardMarkup(
+                inline_keyboard=[
+                    [InlineKeyboardButton(text="📨 Позвать по ссылке", callback_data="invite")]
+                ]
+            ),
+        )
+        return
+    await _add_and_report(message, {contact.user_id: contact.first_name}, "contact")
 
 
 @router.message(AddFriend.waiting_for_username, F.text)
 async def username_typed(message: Message, state: FSMContext) -> None:
     if message.from_user is None:
         return
-    my_id = message.from_user.id
-    target_id = None
-    target_label = None
-    my_line = target_line = ""
-    with SessionLocal.begin() as session:
+    people = {}
+    with SessionLocal() as session:
         target = find_user_by_username(session, message.text or "")
-        if target is None:
-            result = "not_found"
-        else:
-            target_id = target.telegram_id
-            target_label = _display(target.first_name, target.username)
-            result = send_request(session, my_id, target_id)
-            if result == "sent":
-                track(session, "friend_request_sent", my_id)
-            elif result == "auto_mutual":
-                track(session, "friend_request_accepted", my_id)
-                my_line = new_friend_line(session, my_id, target_id)
-                target_line = new_friend_line(session, target_id, my_id)
-
-    if result == "not_found":
+        if target is not None and can_find(
+            session, message.from_user.id, target.telegram_id
+        ):
+            people = {target.telegram_id: _display(target.first_name, target.username)}
+    if not people:
         await message.answer(
-            "Такого пользователя в Раскидало пока нет — для бота этот контакт "
-            "офлайн. Позови его кнопкой «📨 Позвать друга» в меню или пришли другой @username. "
+            "Такого пользователя в Раскидало пока не видно. Позови его кнопкой "
+            "«📨 Позвать друга» в меню или пришли другой username. "
             "Выйти из режима добавления: /start."
         )
         return
-
     await state.clear()
-    me_label = _display(message.from_user.first_name, message.from_user.username)
-    if result == "self":
-        await message.answer(
-            "Себя добавить в друзья нельзя 🙂", reply_markup=MAIN_MENU_KB
-        )
-    elif result == "already_mutual":
-        await message.answer(
-            f"Вы с {target_label} уже друзья ✅", reply_markup=MAIN_MENU_KB
-        )
-    elif result == "already_pending":
-        await message.answer(
-            f"Заявка для {target_label} уже отправлена — ждём ответа.",
-            reply_markup=MAIN_MENU_KB,
-        )
-    elif result == "auto_mutual":
-        await message.answer(
-            f"Встречная заявка! Вы с {target_label} теперь друзья ✅{my_line}",
-            reply_markup=MAIN_MENU_KB,
-        )
-        try:
-            await message.bot.send_message(
-                target_id, f"🤝 Вы с {me_label} теперь друзья!{target_line}"
-            )
-        except Exception:
-            pass
-    else:  # sent
-        try:
-            await message.bot.send_message(
-                target_id,
-                f"👋 {me_label} хочет добавить тебя в друзья в Раскидало.",
-                reply_markup=_request_kb(my_id),
-            )
-            note = f"Заявка отправлена — {target_label} получит уведомление."
-        except Exception:
-            note = (
-                f"Заявка сохранена, но уведомление до {target_label} не дошло — "
-                "заявка видна в «🤝 Мои друзья»."
-            )
-        await message.answer(note, reply_markup=MAIN_MENU_KB)
+    await _add_and_report(message, people, None)
 
 
 @router.callback_query(F.data == "my_friends")
@@ -160,6 +275,17 @@ async def my_friends(callback: CallbackQuery) -> None:
         if incoming:
             lines.append("")
             lines.append("📨 Заявки тебе — прими или отклони кнопками:")
+            if len(incoming) > 1:
+                # Момент показа: заявка, пришедшая позже, одной кнопкой не примется.
+                shown = (utcnow() - EPOCH) // timedelta(microseconds=1)
+                buttons.append(
+                    [
+                        InlineKeyboardButton(
+                            text=f"✅ Принять всех ({len(incoming)})",
+                            callback_data=f"fr_all:{shown}",
+                        )
+                    ]
+                )
             for u in incoming:
                 lines.append(f"• {_display(u.first_name, u.username)}")
                 buttons.append(
@@ -179,21 +305,27 @@ async def my_friends(callback: CallbackQuery) -> None:
     await callback.answer()
 
 
+async def _accept(callback: CallbackQuery, from_id: int) -> str | None:
+    """Принять заявку и сообщить отправителю. None — заявки уже нет."""
+    me = callback.from_user
+    with SessionLocal.begin() as session:
+        if not accept_request(session, me.id, from_id):
+            return None
+        track(
+            session, "friend_request_accepted", me.id, via_payload(session, me.id, from_id)
+        )
+        my_line = new_friend_line(session, me.id, from_id)
+        their_line = new_friend_line(session, from_id, me.id)
+    label = _display(me.first_name, me.username)
+    await notify(callback.bot, from_id, f"🤝 Вы с {label} теперь друзья!{their_line}")
+    return my_line
+
+
 @router.callback_query(F.data.startswith("fr_accept:"))
 async def cb_accept(callback: CallbackQuery) -> None:
     from_id = int((callback.data or "fr_accept:0").split(":", 1)[1])
-    with SessionLocal.begin() as session:
-        ok = accept_request(session, callback.from_user.id, from_id)
-        if ok:
-            track(
-                session,
-                "friend_request_accepted",
-                callback.from_user.id,
-                via_payload(session, callback.from_user.id, from_id),
-            )
-            my_line = new_friend_line(session, callback.from_user.id, from_id)
-            their_line = new_friend_line(session, from_id, callback.from_user.id)
-    if not ok:
+    my_line = await _accept(callback, from_id)
+    if my_line is None:
         await callback.answer("Заявка уже неактуальна.", show_alert=True)
         return
     await callback.answer("Готово!")
@@ -201,13 +333,38 @@ async def cb_accept(callback: CallbackQuery) -> None:
         await callback.message.answer(
             f"Вы теперь друзья 🤝{my_line}", reply_markup=MAIN_MENU_KB
         )
-    try:
-        label = _display(callback.from_user.first_name, callback.from_user.username)
-        await callback.bot.send_message(
-            from_id, f"🤝 Вы с {label} теперь друзья!{their_line}"
-        )
-    except Exception:
-        pass
+
+
+@router.callback_query(F.data.startswith("fr_all:"))
+async def cb_accept_all(callback: CallbackQuery) -> None:
+    moment = EPOCH + timedelta(microseconds=int((callback.data or "fr_all:0").split(":")[1]))
+    with SessionLocal() as session:
+        waiting = incoming_before(session, callback.from_user.id, moment)
+    await callback.answer()
+    lines = [await _accept(callback, from_id) for from_id in waiting]
+    accepted = [line for line in lines if line is not None]
+    if callback.message is None:
+        return
+    if not accepted:
+        await callback.message.answer("Новых заявок нет.", reply_markup=MAIN_MENU_KB)
+        return
+    text = f"🤝 Новых друзей: {len(accepted)}{''.join(accepted)}"
+    await callback.message.answer(text[:4000], reply_markup=MAIN_MENU_KB)
+
+
+@router.callback_query(F.data.startswith("fr_block:"))
+async def cb_block(callback: CallbackQuery) -> None:
+    from_id = int((callback.data or "fr_block:0").split(":", 1)[1])
+    with SessionLocal.begin() as session:
+        ok = block_requests(session, callback.from_user.id, from_id)
+        if ok:
+            track(session, "friend_request_blocked", callback.from_user.id)
+    await callback.answer(
+        "Заявок от этого человека больше не будет. Ему об этом не сообщаю."
+        if ok
+        else "Заявка уже неактуальна.",
+        show_alert=True,
+    )
 
 
 @router.callback_query(F.data.startswith("fr_decline:"))

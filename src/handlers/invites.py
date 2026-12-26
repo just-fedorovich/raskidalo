@@ -75,18 +75,38 @@ async def show_invite(callback: CallbackQuery) -> None:
         return
     if callback.message is not None:
         link = await create_start_link(callback.bot, token)
-        share_url = (
-            "https://t.me/share/url"
-            f"?url={quote(link, safe='')}&text={quote(INVITE_TEXT, safe='')}"
-        )
+        url, text = quote(link, safe=""), quote(INVITE_TEXT, safe="")
+        share_url = f"https://t.me/share/url?url={url}&text={text}"
+        whatsapp = quote(f"{INVITE_TEXT}\n{link}", safe="")
         await callback.message.answer(
             "📨 Твоя личная ссылка:\n"
             f"{link}\n\n"
             "Отправь её другу. Друг откроет бота, а тебе придёт заявка — "
-            "подтвердишь одним нажатием.",
+            "подтвердишь одним нажатием.\n\n"
+            "В ВК, Facebook и X откроется запись на твоей странице: ссылку увидят "
+            "все её читатели. Заявки от чужих просто отклоняй.",
             reply_markup=InlineKeyboardMarkup(
                 inline_keyboard=[
-                    [InlineKeyboardButton(text="📨 Поделиться", url=share_url)]
+                    [InlineKeyboardButton(text="📨 Отправить в Telegram", url=share_url)],
+                    [
+                        InlineKeyboardButton(
+                            text="WhatsApp", url=f"https://wa.me/?text={whatsapp}"
+                        ),
+                        InlineKeyboardButton(
+                            text="ВК",
+                            url=f"https://vk.com/share.php?url={url}&title={text}",
+                        ),
+                    ],
+                    [
+                        InlineKeyboardButton(
+                            text="Facebook",
+                            url=f"https://www.facebook.com/sharer/sharer.php?u={url}",
+                        ),
+                        InlineKeyboardButton(
+                            text="X",
+                            url=f"https://x.com/intent/post?url={url}&text={text}",
+                        ),
+                    ],
                 ]
             ),
             link_preview_options=LinkPreviewOptions(is_disabled=True),

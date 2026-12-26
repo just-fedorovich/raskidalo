@@ -13,6 +13,7 @@ from src.handlers.viewing import router as viewing_router
 from src.jobs import run_jobs
 from src.middlewares import RegionMiddleware, ThrottleMiddleware
 from src.handlers.location import router as location_router
+from src.handlers.rolls import group_router, router as rolls_router
 from src.handlers.settings import router as settings_router
 from src.handlers.start import router as start_router
 from src.handlers.trips import router as trips_router
@@ -39,10 +40,13 @@ async def main() -> None:
     dp = Dispatcher()
     dp.update.middleware(ThrottleMiddleware())
     dp.update.middleware(RegionMiddleware())
+    # Первым: в группах работает только перекличка.
+    dp.include_router(group_router)
     dp.include_router(start_router)
     dp.include_router(location_router)
     dp.include_router(friends_router)
     dp.include_router(invites_router)
+    dp.include_router(rolls_router)
     dp.include_router(viewing_router)
     dp.include_router(nearby_router)
     dp.include_router(settings_router)

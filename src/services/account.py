@@ -14,6 +14,7 @@ from src.services.analytics import forget, track_deletion
 from src.services.clock import utcnow
 from src.services.friends import delete_links
 from src.services.residence import delete_user_stays
+from src.services.rolls import delete_user_marks
 from src.services.trips import delete_user_trips
 
 
@@ -28,6 +29,7 @@ def delete_account(session: Session, user_id: int) -> bool:
     )
     delete_links(session, user_id)
     delete_user_trips(session, user_id)
+    delete_user_marks(session, user_id)
     delete_user_stays(session, user_id)
     forget(session, user_id)
     track_deletion(session)
