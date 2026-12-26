@@ -32,5 +32,6 @@ def delete_account(session: Session, user_id: int) -> bool:
     )
     user.first_name = "Удалённый аккаунт"
     user.username = None
+    user.invite_token = None
     user.deleted_at_utc = utcnow()
     return True

@@ -11,6 +11,7 @@ from aiogram.types import (
 from src.db.base import SessionLocal
 from src.db.models import User
 from src.keyboards import MAIN_MENU_KB
+from src.services.invites import via_payload
 from src.services.analytics import track
 from src.services.friends import (
     accept_request,
@@ -82,7 +83,7 @@ async def username_typed(message: Message, state: FSMContext) -> None:
     if result == "not_found":
         await message.answer(
             "Такого пользователя в Раскидало пока нет — для бота этот контакт "
-            "офлайн. Пришли другу ссылку на бота, а мне — другой @username. "
+            "офлайн. Позови его кнопкой «📨 Позвать друга» в меню или пришли другой @username. "
             "Выйти из режима добавления: /start."
         )
         return
@@ -151,7 +152,7 @@ async def my_friends(callback: CallbackQuery) -> None:
                     ]
                 )
         else:
-            lines.append("пока никого — жми «➕ Добавить друга».")
+            lines.append("пока никого — жми «📨 Позвать друга».")
         if incoming:
             lines.append("")
             lines.append("📨 Заявки тебе — прими или отклони кнопками:")
@@ -180,7 +181,12 @@ async def cb_accept(callback: CallbackQuery) -> None:
     with SessionLocal.begin() as session:
         ok = accept_request(session, callback.from_user.id, from_id)
         if ok:
-            track(session, "friend_request_accepted", callback.from_user.id)
+            track(
+                session,
+                "friend_request_accepted",
+                callback.from_user.id,
+                via_payload(session, callback.from_user.id, from_id),
+            )
     if not ok:
         await callback.answer("Заявка уже неактуальна.", show_alert=True)
         return

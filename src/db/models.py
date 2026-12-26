@@ -22,6 +22,7 @@ class User(Base):
     username: Mapped[str | None] = mapped_column(String(32))
     created_at_utc: Mapped[datetime] = mapped_column(DateTime)
     deleted_at_utc: Mapped[datetime | None] = mapped_column(DateTime)
+    invite_token: Mapped[str | None] = mapped_column(String(32), unique=True, index=True)
 
 
 class Country(Base):
@@ -62,6 +63,7 @@ class Friendship(Base):
         ForeignKey("users.telegram_id"), primary_key=True
     )
     status: Mapped[str] = mapped_column(String(16), default="pending")
+    source: Mapped[str | None] = mapped_column(String(16))
     created_at_utc: Mapped[datetime] = mapped_column(DateTime)
 
 

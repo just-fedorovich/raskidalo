@@ -31,7 +31,9 @@ def get_friendship(session: Session, user_id: int, other_id: int) -> Friendship 
     )
 
 
-def send_request(session: Session, from_id: int, to_id: int) -> str:
+def send_request(
+    session: Session, from_id: int, to_id: int, source: str | None = None
+) -> str:
     """Отправить заявку. Результат:
     sent | auto_mutual | already_pending | already_mutual | self.
     """
@@ -45,6 +47,7 @@ def send_request(session: Session, from_id: int, to_id: int) -> str:
                 user_b_id=to_id,
                 status="pending",
                 created_at_utc=utcnow(),
+                source=source,
             )
         )
         return "sent"

@@ -1,4 +1,8 @@
-﻿from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
+﻿from urllib.parse import quote
+
+from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
+
+AUTHOR_URL = "https://t.me/fedorovich?text=" + quote("Привет! Я насчёт Raskidalo: ")
 
 # Единое главное меню бота. Кнопки-заглушки оживают по этапам:
 # set_city — Этап 3, add_friend/my_friends — Этап 4,
@@ -21,6 +25,8 @@ MAIN_MENU_KB = InlineKeyboardMarkup(
             InlineKeyboardButton(text="🔍 Найти друга", callback_data="find_friend"),
             InlineKeyboardButton(text="👥 Друзья в городе", callback_data="friends_in_city"),
         ],
+        [InlineKeyboardButton(text="📨 Позвать друга", callback_data="invite")],
         [InlineKeyboardButton(text="⚙️ Настройки", callback_data="settings")],
+        [InlineKeyboardButton(text="💬 Написать автору", url=AUTHOR_URL)],
     ]
 )

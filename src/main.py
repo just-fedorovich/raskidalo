@@ -6,6 +6,7 @@ from aiogram import Bot, Dispatcher
 from src.config.settings import BOT_TOKEN, ENV, SENTRY_DSN
 from src.handlers.account import router as account_router
 from src.handlers.friends import router as friends_router
+from src.handlers.invites import router as invites_router
 from src.handlers.viewing import router as viewing_router
 from src.middlewares import ThrottleMiddleware
 from src.handlers.location import router as location_router
@@ -33,6 +34,7 @@ async def main() -> None:
     dp.include_router(start_router)
     dp.include_router(location_router)
     dp.include_router(friends_router)
+    dp.include_router(invites_router)
     dp.include_router(viewing_router)
     dp.include_router(settings_router)
     dp.include_router(account_router)
