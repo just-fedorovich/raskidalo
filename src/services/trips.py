@@ -4,7 +4,7 @@
 VisibilitySettings — тех же, что действуют для текущего города:
 невидимка, level='none' и granularity='nothing' скрывают её совсем,
 'country_only' оставляет страну без города.
-Прошедшие поездки удаляются: истории перемещений нет.
+Прошедшие поездки удаляются и нигде не копятся.
 """
 
 from dataclasses import dataclass, field

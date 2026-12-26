@@ -42,7 +42,7 @@ def track(
     telegram_id: int,
     payload: dict | None = None,
 ) -> None:
-    """Города в payload не пишем: из них складывается история перемещений."""
+    """Города в payload не пишем: статистике они не нужны."""
     session.add(
         AnalyticsEvent(
             event_type=event_type,

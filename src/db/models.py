@@ -112,15 +112,20 @@ class RollMark(Base):
     created_at_utc: Mapped[datetime] = mapped_column(DateTime)
 
 
-class RuStay(Base):
-    """Отрезок, когда человек был в РФ, без города (ADR-26). Не дольше года."""
+class CountryStay(Base):
+    """Отрезок времени в одной стране, без города. Не старше года.
 
-    __tablename__ = "ru_stays"
+    Зачем и когда пишется: src/services/residence.py.
+    """
+
+    __tablename__ = "country_stays"
     user_id: Mapped[int] = mapped_column(
         ForeignKey("users.telegram_id"), primary_key=True
     )
     started_on: Mapped[date] = mapped_column(Date, primary_key=True)
+    # Первый день уже не там; пусто — человек там сейчас.
     ended_on: Mapped[date | None] = mapped_column(Date)
+    country_code: Mapped[str] = mapped_column(String(2))
 
 
 class RegionPerson(Base):
