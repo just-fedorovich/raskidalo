@@ -22,6 +22,7 @@ from src.db import split
 from src.db.base import SessionLocal
 from src.db.models import User
 from src.middlewares import UNAVAILABLE
+from src.services.presence import touch
 from src.web import api
 from src.web.api import BOT, STORAGE
 from src.web.auth import read_user
@@ -82,6 +83,7 @@ async def guard(request: web.Request, handler) -> web.StreamResponse:
             known = session.get(User, user.id)
             if known is None or known.deleted_at_utc is not None:
                 return failure(403, "start", "Сначала нажми Start в чате с ботом.")
+        touch(user.id)
         return await handler(request)
     except api.Refusal as refusal:
         return failure(refusal.status, refusal.code, refusal.text)
