@@ -5,8 +5,9 @@ import hmac
 import json
 import time
 import unittest
+from io import BytesIO
 from datetime import date, timedelta
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 from urllib.parse import urlencode
 
 # Первым: этот модуль подменяет DATABASE_URL до импорта src.
@@ -31,6 +32,7 @@ from aiogram.types import (
     PhotoSize,
     PreparedInlineMessage,
     User as TgUser,
+    UserProfilePhotos,
     WebAppInfo,
 )
 from aiohttp.test_utils import TestClient, TestServer
@@ -40,9 +42,10 @@ from alembic.config import Config
 from src.db.base import SessionLocal
 from src.db.models import City, Country, FriendLink, Location, Trip, User, VisibilitySettings
 from src.handlers.location import SetCity
-from src.services import cities
+from src.services import cities, photos
+from src.services.account import delete_account
 from src.services.clock import utcnow
-from src.services.friends import add_link, get_friendship
+from src.services.friends import add_link, aliases, get_friendship
 from src.web import server
 from src.web.server import create_app
 from tests.test_trips import CITIES, HAIFA, MOSCOW, PITER, ROME, RUSTAVI, TBILISI
@@ -93,6 +96,7 @@ class WebappTest(unittest.IsolatedAsyncioTestCase):
             command.upgrade(Config("alembic.ini"), "head")
 
     def setUp(self) -> None:
+        photos._kept.clear()
         self.clean()
         self.addCleanup(self.clean)
         with SessionLocal.begin() as s:
@@ -346,10 +350,79 @@ class WebappTest(unittest.IsolatedAsyncioTestCase):
 
     # --- Друзья ---
 
+    # --- Имена и фото ---
+
+    def people(self, home: dict) -> dict[int, dict]:
+        return {p["id"]: p for pin in home["pins"] for p in pin["people"]}
+
+    async def test_own_name_is_seen_only_by_its_author(self) -> None:
+        self.befriend(BORYA, VIKA)
+        path = f"/api/friends/{BORYA}/alias"
+        home = await self.call("POST", path, alias="  Боря   с работы ")
+        borya = self.people(home)[BORYA]
+        self.assertEqual((borya["name"], borya["tg"]), ("Боря с работы", "Боря"))
+        for other in (BORYA, VIKA):
+            seen = await self.call("GET", "/api/home", other)
+            self.assertNotIn("с работы", json.dumps(seen, ensure_ascii=False))
+        await self.call("POST", path, GLEB, 409, alias="Чужой")
+        await self.call("POST", path, status=400, alias=5)
+        home = await self.call("POST", path, alias=" ")
+        self.assertEqual(self.people(home)[BORYA]["name"], "Боря")
+
+    async def test_own_name_dies_with_friendship(self) -> None:
+        await self.call("POST", f"/api/friends/{BORYA}/alias", alias="Бобр")
+        with SessionLocal.begin() as s:
+            delete_account(s, BORYA)
+        with SessionLocal() as s:
+            self.assertEqual(aliases(s, ANYA), {})
+            self.assertIsNone(s.get(User, BORYA).last_name)
+
+    async def test_last_name_comes_with_the_visit(self) -> None:
+        user = json.dumps({"id": BORYA, "first_name": "Боря", "last_name": "Ким"})
+        response = await self.client.get(
+            "/api/home?open=1", headers={"Authorization": sign(BORYA, user=user)}
+        )
+        self.assertEqual(response.status, 200)
+        home = await self.call("GET", "/api/home")
+        self.assertEqual(self.people(home)[BORYA]["name"], "Боря Ким")
+
+    async def test_photos_only_of_friends_and_requesters(self) -> None:
+        self.befriend(GLEB, ANYA, "pending")
+        ids = [BORYA, GLEB, 99]
+        with patch("src.services.photos._fetch", AsyncMock(return_value=b"jpg")) as fetch:
+            found = await self.call("POST", "/api/photos", ids=ids)
+            self.assertEqual(set(found), {str(BORYA), str(GLEB)})
+            self.assertEqual(found[str(BORYA)], "data:image/jpeg;base64,anBn")
+            await self.call("POST", "/api/photos", ids=ids)
+            self.assertEqual(fetch.await_count, 2)  # второй раз из памяти
+            self.hide(BORYA, show_photo=False)
+            found = await self.call("POST", "/api/photos", ids=ids)
+            self.assertEqual(set(found), {str(GLEB)})
+            # Глеб ждёт ответа, а Боре он чужой: им ничего не показываем.
+            self.assertEqual(await self.call("POST", "/api/photos", GLEB, ids=[ANYA]), {})
+            self.assertEqual(await self.call("POST", "/api/photos", BORYA, ids=[GLEB]), {})
+        await self.call("POST", "/api/photos", status=400, ids=list(range(1, 14)))
+        await self.call("POST", "/api/photos", status=400, ids="1")
+
+    async def test_photo_comes_from_telegram_and_is_forgotten(self) -> None:
+        sizes = [PhotoSize(file_id=str(w), file_unique_id=str(w), width=w, height=w)
+                 for w in (640, 80, 160)]
+        bot = AsyncMock()
+        bot.get_user_profile_photos.return_value = UserProfilePhotos(total_count=1, photos=[sizes])
+        bot.download.side_effect = lambda file, timeout: BytesIO(file.encode())
+        self.assertEqual(await photos.get_photo(bot, BORYA), b"160")
+        with patch("src.services.photos.time.monotonic", return_value=time.monotonic() + 3601):
+            photos.purge_photos()
+        self.assertEqual(photos._kept, {})
+        bot.get_user_profile_photos.return_value = UserProfilePhotos(total_count=0, photos=[])
+        self.assertIsNone(await photos.get_photo(bot, BORYA))
+        bot.get_user_profile_photos.side_effect = TimeoutError
+        self.assertIsNone(await photos.get_photo(bot, VIKA))
+
     async def test_requests(self) -> None:
         self.befriend(GLEB, ANYA, "pending")
         home = await self.call("GET", "/api/home")
-        self.assertEqual(home["requests"], [{"id": GLEB, "name": "Глеб", "username": "user4"}])
+        self.assertEqual(home["requests"], [{"id": GLEB, "name": "Глеб", "username": "user4", "tg": None}])
         self.assertNotIn("Рим", json.dumps(home, ensure_ascii=False))
         await self.call("POST", f"/api/requests/{GLEB}", status=400, action="x")
         # Принять может только тот, кого зовут.

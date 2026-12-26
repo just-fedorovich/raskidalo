@@ -25,6 +25,7 @@ class User(Base):
     __tablename__ = "users"
     telegram_id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
     first_name: Mapped[str | None] = mapped_column(String(64))
+    last_name: Mapped[str | None] = mapped_column(String(64))
     username: Mapped[str | None] = mapped_column(String(32))
     created_at_utc: Mapped[datetime] = mapped_column(DateTime)
     deleted_at_utc: Mapped[datetime | None] = mapped_column(DateTime)
@@ -84,6 +85,8 @@ class FriendLink(Base):
     source: Mapped[str | None] = mapped_column(String(16))
     created_at_utc: Mapped[datetime] = mapped_column(DateTime)
     mutual_at_utc: Mapped[datetime | None] = mapped_column(DateTime)
+    # Как владелец строки сам назвал друга. Другу это имя не показываем.
+    alias: Mapped[str | None] = mapped_column(String(64))
 
 
 class VisibilitySettings(Base):
@@ -98,6 +101,8 @@ class VisibilitySettings(Base):
     ask_city: Mapped[bool] = mapped_column(Boolean, default=True, server_default=true())
     # Этап 14: находить по @username и в списке контактов Telegram.
     findable: Mapped[bool] = mapped_column(Boolean, default=True, server_default=true())
+    # Показывать фото из Telegram на карте. Само фото в базе не хранится.
+    show_photo: Mapped[bool] = mapped_column(Boolean, default=True, server_default=true())
 
 
 class RollMark(Base):

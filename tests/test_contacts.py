@@ -163,6 +163,35 @@ class ContactsTest(unittest.IsolatedAsyncioTestCase):
         with SessionLocal.begin() as s:
             s.get(VisibilitySettings, user_id).findable = False
 
+    # --- Своё имя для друга ---
+
+    async def test_name_friend_in_chat(self) -> None:
+        with SessionLocal.begin() as s:
+            add_link(s, ANYA, BORYA, "mutual")
+        await self.tap(ANYA, "fr_names")
+        self.assertIn(f"fr_name:{BORYA}", self.buttons(ANYA))
+        await self.tap(ANYA, f"fr_name:{BORYA}")
+        await self.send(ANYA, text="Боря <3 & Ко")
+        self.assertIn("Запомнил", self.tg.texts(ANYA)[-1])
+        await self.tap(ANYA, "my_friends")
+        self.assertIn(
+            '<a href="https://t.me/user2">Боря &lt;3 &amp; Ко</a>', self.tg.texts(ANYA)[-1]
+        )
+        await self.tap(BORYA, "my_friends")
+        self.assertNotIn("Ко", self.tg.texts(BORYA)[-1])
+        await self.tap(ANYA, f"fr_name_off:{BORYA}")
+        self.assertIn(">Боря</a>", self.tg.texts(ANYA)[-1])
+
+    async def test_cannot_name_a_stranger(self) -> None:
+        await self.tap(ANYA, f"fr_name:{VIKA}")
+        self.assertEqual(self.tg.texts(ANYA), [])
+
+    def test_long_list_is_cut_by_lines(self) -> None:
+        lines = [f'<a href="https://t.me/u">{"я" * 60}</a>'] * 100
+        text = friends_handlers._fit(lines)
+        self.assertTrue(text.endswith("</a>"))
+        self.assertEqual(text.count("<a "), 4096 // 61)
+
     # --- Выбор из Telegram ---
 
     async def test_pick_sends_requests_and_forgets_strangers(self) -> None:

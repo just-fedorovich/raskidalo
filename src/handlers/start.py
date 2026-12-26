@@ -40,7 +40,7 @@ async def cmd_start(
     inviter_id = None
     with SessionLocal.begin() as session:
         is_new = register_user(
-            session, tg_user.id, tg_user.first_name, tg_user.username
+            session, tg_user.id, tg_user.first_name, tg_user.username, tg_user.last_name
         )
         label = read_label(token)
         if label and find_inviter(session, token) is None:

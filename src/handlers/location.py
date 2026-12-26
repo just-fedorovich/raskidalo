@@ -194,7 +194,7 @@ async def city_picked(callback: CallbackQuery, state: FSMContext) -> None:
         else:
             moved = set_location(session, callback.from_user.id, city)
             me = callback.from_user
-            update_name(session, me.id, me.first_name, me.username)
+            update_name(session, me.id, me.first_name, me.username, me.last_name)
             track(
                 session, "location_updated", callback.from_user.id, {"moved": moved}
             )

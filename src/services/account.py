@@ -13,6 +13,7 @@ from src.db.models import Location, User, VisibilitySettings
 from src.services.analytics import forget, track_deletion
 from src.services.clock import utcnow
 from src.services.friends import delete_links
+from src.services.photos import forget_photo
 from src.services.residence import delete_user_stays
 from src.services.rolls import delete_user_marks
 from src.services.trips import delete_user_trips
@@ -32,8 +33,10 @@ def delete_account(session: Session, user_id: int) -> bool:
     delete_user_marks(session, user_id)
     delete_user_stays(session, user_id)
     forget(session, user_id)
+    forget_photo(user_id)
     track_deletion(session)
     user.first_name = "Удалённый аккаунт"
+    user.last_name = None
     user.username = None
     user.invite_token = None
     user.deleted_at_utc = utcnow()

@@ -11,7 +11,7 @@ from aiogram.types import (
 from aiogram.utils.deep_linking import create_start_link
 
 from src.db.base import SessionLocal
-from src.handlers.friends import _display, _request_kb
+from src.handlers.friends import _label, _request_kb
 from src.handlers.nearby import new_friend_line
 from src.services.invites import get_or_create_token
 
@@ -48,7 +48,7 @@ async def notify_inviter(
     """Сообщить пригласившему. Если бот заблокирован — заявка ждёт в списке."""
     if inviter_id is None or result not in ("sent", "auto_mutual"):
         return
-    label = _display(guest.first_name, guest.username)
+    label = _label(guest)
     if result == "sent":
         text = (
             f"👋 По твоей ссылке в Раскидало теперь {label}. "

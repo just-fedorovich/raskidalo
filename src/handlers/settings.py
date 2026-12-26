@@ -32,6 +32,7 @@ def _menu(settings, user) -> tuple[str, InlineKeyboardMarkup]:
         (f"🔔 Сообщать, если друг рядом: {_on(settings.notify_nearby)}", "st_nearby"),
         (f"🗓 Раз в месяц спрашивать город: {_on(settings.ask_city)}", "st_ask"),
         (f"🔎 Меня можно найти: {'да' if settings.findable else 'нет'}", "st_find"),
+        (f"🖼 Показывать моё фото: {'да' if settings.show_photo else 'нет'}", "st_photo"),
     )
     kb = InlineKeyboardMarkup(
         inline_keyboard=[
@@ -94,6 +95,11 @@ async def switch_ask(callback: CallbackQuery) -> None:
 @router.callback_query(F.data == "st_find")
 async def switch_findable(callback: CallbackQuery) -> None:
     await _switch(callback, "findable")
+
+
+@router.callback_query(F.data == "st_photo")
+async def switch_photo(callback: CallbackQuery) -> None:
+    await _switch(callback, "show_photo")
 
 
 @router.callback_query(F.data == "st_back")

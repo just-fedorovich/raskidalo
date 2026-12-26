@@ -18,8 +18,9 @@
   };
 
   class PinMap {
-    /* pins: {lat, lon, text, label, aria, me, loose, face}. loose — булавка лежит на боку:
-       друг показывает только страну. face — лицо вместо буквы (первый вход). */
+    /* pins: {lat, lon, text, label, aria, me, loose, face, who}. loose — булавка лежит на боку:
+       друг показывает только страну. face — лицо вместо буквы (первый вход).
+       who — кружок с фото друга. */
     constructor(box, pins, {onPick, picked = -1, still = false, near = 8, top = 0, size = 44} = {}) {
       this.box = box;
       this.near = near; // во сколько раз можно приблизить к «вся карта по ширине»
@@ -46,6 +47,7 @@
         const dot = document.createElement('i');
         dot.textContent = pin.text;
         if (pin.face) { head.classList.add('face'); dot.replaceChildren(pin.face); }
+        if (pin.who) { head.classList.add('who'); dot.replaceChildren(...pin.who); }
         head.append(dot);
         head.addEventListener('click', () => { if (!this.moved && onPick) onPick(i); });
         const label = document.createElement('span');

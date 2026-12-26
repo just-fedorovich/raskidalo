@@ -12,7 +12,7 @@ from tests.test_return_loop import FakeTelegram  # noqa: F401  isort: skip
 
 from alembic import command
 from alembic.config import Config
-from sqlalchemy import select, text
+from sqlalchemy import select, update, text
 
 from scripts import backup_before_migrate
 from src.db.base import SessionLocal, engine
@@ -111,7 +111,8 @@ class PrivacyTest(unittest.TestCase):
             ):
                 analytics.track(s, kind, user_id, payload)
                 s.flush()
-            s.get(User, 2).deleted_at_utc = utcnow()
+            # Не через модель: в старой схеме нет её новых колонок.
+            s.execute(update(User).where(User.telegram_id == 2).values(deleted_at_utc=utcnow()))
         with patch("src.config.settings.ANALYTICS_SALT", "salt"):
             migrate("head")
         with SessionLocal() as s:

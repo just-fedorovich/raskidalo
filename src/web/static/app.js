@@ -142,7 +142,48 @@
     tg.openTelegramLink(share);
   };
   const invite = act(shareLink);
+
+  /* Фото друзей. Сначала везде цветная буква; пришло фото — встаёт на её место.
+     Нет фото или его нельзя показывать — буква остаётся. */
+  const photos = new Map(); // id -> картинка, null — фото нет
+  const asked = new Set();
+  let queue = [];
+  const TINTS = 3; // .ava.c0 … .c2
+  const fill = (box) => {
+    const id = box.dataset.ids.split(' ').find((i) => photos.get(i));
+    if (!id || box.firstElementChild) return;
+    const img = new Image();
+    img.alt = '';
+    img.src = photos.get(id);
+    box.replaceChildren(img);
+  };
+  const loadPhotos = async () => {
+    while (queue.length) {
+      const ids = queue.splice(0, 12);
+      try {
+        for (const [id, src] of Object.entries(await api('POST', 'photos', {ids}))) photos.set(id, src);
+      } catch (error) {
+        if (!(error instanceof Failure)) throw error;
+        ids.forEach((id) => asked.delete(id)); // спросим на следующем экране
+      }
+      document.querySelectorAll('.ava').forEach(fill);
+    }
+  };
+  const ava = (people, extra = '') => {
+    const box = el('span', {class: `ava c${people[0].id % TINTS} ${extra}`, 'aria-hidden': 'true',
+      'data-ids': people.map((p) => p.id).join(' ')}, initial(people[0].name));
+    const fresh = people.map((p) => p.id).filter((id) => !asked.has(id));
+    fresh.forEach((id) => asked.add(id));
+    if (fresh.length) {
+      if (!queue.length) setTimeout(loadPhotos);
+      queue.push(...fresh);
+    }
+    fill(box);
+    return box;
+  };
+
   const personCard = (p) => el('button', {class: 'person', 'aria-label': `Написать: ${p.name}`, onclick: () => write(p)},
+    ava([p]),
     el('b', {}, p.name),
     el('span', {}, el('span', {}, p.ago ? `обновлено ${p.ago}` : 'город скрыт'), p.username && icon(TALK, 20)));
 
@@ -165,6 +206,7 @@
     const others = n ? `, ещё ${count(n, 'свой', 'своих', 'своих')}` : '';
     return {
       lat: p.lat, lon: p.lon, me: p.me, loose: !p.id,
+      who: !p.me && [ava(p.people), n > 1 && el('em', {}, String(n))].filter(Boolean),
       text: p.me ? (n ? `+${n}` : 'ты') : n > 1 ? String(n) : initial(p.people[0].name),
       label: p.me ? (n ? `ты и ещё ${n}` : p.name) : p.id ? p.name : `где-то: ${p.country}`,
       aria: p.me ? `${p.name}: ты${others}` : `${p.name || p.country}: ${p.people.map((x) => x.name).join(', ')}`,
@@ -183,7 +225,7 @@
       home = await api('POST', `requests/${request.id}`, {action});
       if (action === 'accept') {
         buzz('success');
-        const pin = home.pins.find((p) => p.people.some((x) => x.name === request.name && x.username === request.username));
+        const pin = home.pins.find((p) => p.people.some((x) => x.id === request.id));
         picked = pin ? keyOf(pin) : null;
         toast(`Теперь вы друзья: ${request.name}`);
         if (firstFriend()) return;
@@ -192,7 +234,7 @@
     });
     const rest = home.requests.length - 1;
     return [
-      el('h2', {}, `${request.name} уже стучится`),
+      el('div', {class: 'title start'}, ava([request]), el('h2', {}, `${request.name} уже стучится`)),
       el('p', {class: 'note'}, 'Примешь, и вы увидите города друг друга. До этого город не видит никто из вас.',
         request.username && ` Это @${request.username}.`, rest > 0 && ` И ещё ${count(rest, 'заявка', 'заявки', 'заявок')}.`),
       el('div', {class: 'push'},
@@ -217,6 +259,26 @@
     el('div', {class: 'push'}, btn('Указать город', 'red', () => go(cityScreen))),
   ];
 
+  /* Своё имя для друга: видит только тот, кто его дал. */
+  const namesScreen = (pin) => {
+    const inputs = pin.people.map((p) => [p, el('input', {type: 'text', maxlength: 64, autocomplete: 'off',
+      value: p.tg ? p.name : '', placeholder: p.tg || p.name})]);
+    const save = act(async () => {
+      for (const [p, input] of inputs) {
+        const alias = input.value.trim();
+        if (alias !== (p.tg ? p.name : '')) home = await api('POST', `friends/${p.id}/alias`, {alias});
+      }
+      buzz('success');
+      goHome();
+    });
+    show([bar('Свои имена'), el('section', {class: 'sheet fill'},
+      el('h2', {}, 'Как ты их зовёшь?'),
+      el('p', {class: 'note'}, 'Эти имена видишь только ты. Сотри, и вернётся имя из Telegram.'),
+      inputs.map(([p, input]) => el('label', {class: 'named'}, ava([p]),
+        el('span', {class: 'field'}, el('span', {}, `в Telegram: ${p.tg || p.name}`), input))),
+      el('div', {class: 'push'}, btn('Сохранить', 'red', save)))]);
+  };
+
   const placeSheet = (pin) => {
     const people = pin.people.length > 0;
     return [
@@ -233,6 +295,7 @@
       people ? el('div', {class: 'people'}, pin.people.map(personCard))
         : el('p', {class: 'note'}, 'Своих здесь пока не видно.',
           home.hidden > 0 && ` ${count(home.hidden, 'друг не показывает', 'друга не показывают', 'друзей не показывают')}, где ${home.hidden === 1 ? 'он' : 'они'}.`),
+      people && el('button', {class: 'link own', onclick: () => go(namesScreen, pin)}, 'назвать по-своему'),
       el('div', {class: 'row'},
         btn(home.trips.length ? 'Мои поездки' : 'Еду в город', 'red', () => go(home.trips.length ? tripsScreen : newTripScreen)),
         btn('Позвать друга', '', () => go(friendScreen))),
@@ -514,7 +577,7 @@
 
   const folk = (p) => el('button', {class: `folk ${p.badge === 'едет тоже' ? 'hot' : ''}`,
     'aria-label': `Написать: ${p.name}`, onclick: () => write(p)},
-  el('span', {}, el('b', {}, p.name), ' ', el('small', {}, p.detail)), el('i', {}, p.badge));
+  ava([p]), el('span', {}, el('b', {}, p.name), ' ', el('small', {}, p.detail)), el('i', {}, p.badge));
 
   const tripScreen = (t) => {
     const fact = (name, value) => el('div', {}, el('small', {}, name), el('span', {class: 'big'}, value));
@@ -609,7 +672,8 @@
         toggle('invisible_mode', 'Невидимка', 'вытащить булавку, пока не передумаешь'),
         toggle('notify_nearby', 'Друг в моём городе', 'сообщать нам обоим'),
         toggle('ask_city', 'Спрашивать, где я', 'раз в месяц, без фанатизма'),
-        toggle('findable', 'Меня можно найти', 'по @username и в контактах Telegram')));
+        toggle('findable', 'Меня можно найти', 'по @username и в контактах Telegram'),
+        toggle('show_photo', 'Показывать моё фото', 'своим и тем, кому шлёшь заявку')));
     show([el('div', {class: 'preview'}, backButton(), el('div', {class: 'seen'}, seen), box), sheet]);
     sheet.scrollTop = offset;
     if (home.city) {

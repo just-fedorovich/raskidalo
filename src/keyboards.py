@@ -1,6 +1,11 @@
 ﻿from urllib.parse import quote
 
-from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup, WebAppInfo
+from aiogram.types import (
+    InlineKeyboardButton,
+    InlineKeyboardMarkup,
+    LinkPreviewOptions,
+    WebAppInfo,
+)
 
 from src.config.settings import WEBAPP_URL
 
@@ -20,6 +25,10 @@ def is_author(user) -> bool:
 def menu_row(*buttons: tuple[str, str]) -> list[InlineKeyboardButton]:
     return [InlineKeyboardButton(text=text, callback_data=data) for text, data in buttons]
 
+
+# Для сообщений, где имена — ссылки на профиль (names.name_link). Остальной
+# текст в них экранировать: имена и города пишут люди.
+HTML = {"parse_mode": "HTML", "link_preview_options": LinkPreviewOptions(is_disabled=True)}
 
 BACK = "⬅️ В меню"
 BACK_ROW = menu_row((BACK, "menu"))

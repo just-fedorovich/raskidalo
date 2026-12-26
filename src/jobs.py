@@ -31,9 +31,11 @@ from src.services.nearby import (
     take_city_checks,
     wants_nearby,
 )
+from src.services.photos import purge_photos
 from src.services.residence import daily
 from src.services.rolls import purge_old
 from src.services.trips import purge_past, take_matches, take_prompts
+from src.services.viewing import seen_by
 
 TICK_SECONDS = 60
 # Лимит Telegram — около 30 сообщений в секунду на бота, берём с запасом.
@@ -76,11 +78,13 @@ async def announce_arrivals(bot: Bot) -> None:
     with SessionLocal.begin() as session:
         outgoing = []
         for arrival in take_arrivals(session):
-            text, kb = arrival_message(session, arrival.view, arrival.city)
             silent = local_hour(arrival.city) not in LOUD_HOURS
-            outgoing += [(user_id, text, kb, silent) for user_id in arrival.recipient_ids]
+            for user_id in arrival.recipient_ids:
+                view = seen_by(session, arrival.view, user_id)
+                outgoing.append((user_id, *arrival_message(session, view, arrival.city), silent))
             for user_id, first, last in arrival.travellers:
-                text, kb = coming_message(session, arrival.view, arrival.city, first, last)
+                view = seen_by(session, arrival.view, user_id)
+                text, kb = coming_message(session, view, arrival.city, first, last)
                 outgoing.append((user_id, text, kb, silent))
     for user_id, text, kb, silent in outgoing:
         if await notify(bot, user_id, text, kb, silent):
@@ -117,7 +121,9 @@ async def announce_matches(bot: Bot) -> None:
                     outgoing.append(
                         (
                             mine.user_id,
-                            *match_message(session, theirs, match.first, match.last),
+                            *match_message(
+                                session, mine.user_id, theirs, match.first, match.last
+                            ),
                         )
                     )
     for user_id, text, kb in outgoing:
@@ -150,6 +156,11 @@ async def forget_rolls(bot: Bot) -> None:
         purge_old(session)
 
 
+async def forget_photos(bot: Bot) -> None:
+    """Фото с карты держим в памяти не дольше часа."""
+    purge_photos()
+
+
 _counted: date | None = None
 
 
@@ -171,6 +182,7 @@ JOBS = [
     announce_matches,
     remind_trips,
     forget_rolls,
+    forget_photos,
     backup_database,
 ]
 

@@ -10,6 +10,7 @@ from src.keyboards import MAIN_MENU_KB
 from src.services.analytics import track
 from src.services.cities import city_label
 from src.services.locations import confirm_location
+from src.services.names import name_link
 from src.services.nearby import pending_recipients
 from src.services.settings import get_settings
 from src.services.trip_parse import format_dates
@@ -25,14 +26,26 @@ from src.services.viewing import (
 router = Router()
 
 
+def with_username(name: str, username: str | None) -> str:
+    return f"{name} (@{username})" if username and username != name else name
+
+
 def display(view: FriendView) -> str:
-    name = view.user.first_name or "Без имени"
-    return f"{name} (@{view.user.username})" if view.user.username else name
+    return with_username(view.name, view.user.username)
+
+
+def _seen_line(name: str, view: FriendView, with_city: bool) -> str:
+    place = f", {view.city_name}" if with_city and view.city_name else ""
+    return f"• {name}{place} — ⏱ обновлено {view.updated_ago}"
 
 
 def friend_line(view: FriendView, with_city: bool = False) -> str:
-    place = f", {view.city_name}" if with_city and view.city_name else ""
-    return f"• {display(view)}{place} — ⏱ обновлено {view.updated_ago}"
+    return _seen_line(display(view), view, with_city)
+
+
+def friend_line_html(view: FriendView, with_city: bool = False) -> str:
+    """То же для HTML-сообщения: имя открывает профиль."""
+    return _seen_line(name_link(view.name, view.user), view, with_city)
 
 
 def arrival_message(
@@ -49,7 +62,7 @@ def arrival_message(
         buttons.append(
             [
                 InlineKeyboardButton(
-                    text=f"👋 Написать: {view.user.first_name or view.user.username}",
+                    text=f"👋 Написать: {view.name}",
                     url=f"https://t.me/{view.user.username}",
                 )
             ]
@@ -126,11 +139,11 @@ def _friend_place(session: Session, viewer_id: int, friend_id: int) -> str:
     friend = session.get(User, friend_id)
     if friend is None:
         return ""
-    view = view_user(session, friend)
+    view = view_user(session, friend, viewer_id)
     if view.country_name is None:
         return ""
     mine = my_city(session, viewer_id)
-    name = friend.first_name or "Твой друг"
+    name = view.name
     if view.city_id is None:
         return f"\n📍 {name} сейчас: {view.country_name}."
     place = f"{view.city_name}, {view.country_name}"

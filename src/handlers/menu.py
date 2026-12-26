@@ -45,12 +45,12 @@ HELP_TEXT = (
 # экраном: ничего важного в чате не пропадёт.
 SCREENS = (
     WHAT_NEXT, "📨 Как позвать", "⚙️ Настройки", "👥", "📨 Заявки тебе",
-    "🗑 Кого убрать", "🗑 Убрать",
+    "🗑 Кого убрать", "🗑 Убрать", "✏️",
 )
 
 
 async def show_screen(
-    callback: CallbackQuery, text: str, kb: InlineKeyboardMarkup
+    callback: CallbackQuery, text: str, kb: InlineKeyboardMarkup, **options
 ) -> None:
     """Открыть экран на месте предыдущего, а под обычным сообщением — новым."""
     message = callback.message
@@ -58,12 +58,12 @@ async def show_screen(
         return
     if (getattr(message, "text", None) or "").startswith(SCREENS):
         try:
-            await message.edit_text(text, reply_markup=kb)
+            await message.edit_text(text, reply_markup=kb, **options)
             return
         except TelegramBadRequest as error:
             if "not modified" in str(error):
                 return  # этот экран уже открыт
-    await message.answer(text, reply_markup=kb)
+    await message.answer(text, reply_markup=kb, **options)
 
 
 def next_step(session: Session, user_id: int) -> tuple[str, InlineKeyboardMarkup]:

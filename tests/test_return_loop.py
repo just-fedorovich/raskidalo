@@ -302,7 +302,7 @@ class ReturnLoopTest(unittest.IsolatedAsyncioTestCase):
         await self.tap(ANYA, f"fic_city:{HAIFA}")
         text = self.tg.texts(ANYA)[0]
         self.assertIn("не видно", text)
-        self.assertIn("Боря (@user2), Эйлат", text)
+        self.assertIn('<a href="https://t.me/user2">Боря</a>, Эйлат', text)
 
 
 if __name__ == "__main__":

@@ -140,6 +140,44 @@ def get_friendship(session: Session, user_id: int, other_id: int) -> FriendLink 
     )
 
 
+def aliases(session: Session, owner_id: int) -> dict[int, str]:
+    """Как owner_id сам назвал своих друзей: id друга -> имя.
+
+    Два запроса, а не один: вторая сторона может быть в другой базе.
+    """
+    cache = session.info.setdefault("aliases", {})
+    if owner_id not in cache:
+        named = dict(
+            session.execute(
+                select(FriendLink.link_id, FriendLink.alias).where(
+                    FriendLink.owner_id == owner_id, FriendLink.alias.is_not(None)
+                )
+            ).all()
+        )
+        others = (
+            session.execute(
+                select(FriendLink.owner_id, FriendLink.link_id).where(
+                    FriendLink.link_id.in_(named), FriendLink.owner_id != owner_id
+                )
+            ).all()
+            if named
+            else []
+        )
+        cache[owner_id] = {other_id: named[link_id] for other_id, link_id in others}
+    return cache[owner_id]
+
+
+def set_alias(session: Session, owner_id: int, friend_id: int, alias: str | None) -> bool:
+    """Назвать друга по-своему; None — вернуть имя из Telegram. False — не друзья."""
+    link = get_friendship(session, owner_id, friend_id)
+    if link is None or link.status != "mutual":
+        return False
+    link.alias = alias
+    session.flush()
+    session.info.get("aliases", {}).pop(owner_id, None)
+    return True
+
+
 def add_link(
     session: Session,
     from_id: int,

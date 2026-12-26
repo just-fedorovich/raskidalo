@@ -1,4 +1,6 @@
-﻿from aiogram import F, Router
+﻿from html import escape
+
+from aiogram import F, Router
 from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
 from aiogram.types import (
@@ -10,10 +12,11 @@ from aiogram.types import (
 
 from src.db.base import SessionLocal
 from src.db.models import City, Country, User
-from src.handlers.nearby import display, friend_line
-from src.keyboards import BACK_KB, BACK_ROW, MAIN_MENU_KB
+from src.handlers.nearby import friend_line_html as friend_line
+from src.keyboards import HTML, BACK_KB, BACK_ROW, MAIN_MENU_KB
 from src.services.analytics import track
 from src.services.cities import city_label, search_cities
+from src.services.names import name_for, name_link
 from src.services.trip_parse import format_dates
 from src.services.trips import visible_part, visible_trips_of
 from src.services.viewing import (
@@ -24,7 +27,6 @@ from src.services.viewing import (
     friends_in_city,
     friends_in_country,
     my_city,
-    view_user,
 )
 
 router = Router()
@@ -50,15 +52,16 @@ def _coming(session, me_telegram_id: int, city_id=None, country_code=None) -> li
                 continue
             if country_code is not None and city.country_code != country_code:
                 continue
-            view = view_user(session, session.get(User, friend_id))
+            friend = session.get(User, friend_id)
             dates = format_dates(trip.date_from, trip.date_to)
-            place = f", {label}" if city_id is None else ""
-            lines.append(f"• {display(view)}{place} — {dates}")
+            place = f", {escape(label)}" if city_id is None else ""
+            name = name_link(name_for(session, me_telegram_id, friend), friend)
+            lines.append(f"• {name}{place} — {dates}")
     return ["", "✈️ Едут сюда:", *lines] if lines else []
 
 
 def _card(view: FriendView, trips=()) -> str:
-    lines = [f"👤 {display(view)}"]
+    lines = [f"👤 {name_link(view.name, view.user)}"]
     if view.country_name is None:
         lines.append("📍 город не показывает")
     else:
@@ -80,7 +83,7 @@ def _city_report(session, me_telegram_id: int, city: City) -> str:
         me_telegram_id,
         {"scope": "city", "found": len(views)},
     )
-    label = city_label(session, city)
+    label = escape(city_label(session, city))
     coming = _coming(session, me_telegram_id, city_id=city.id)
     if not views:
         # UX-6: в городе пусто — показываем друзей по всей стране.
@@ -156,7 +159,7 @@ async def name_typed(message: Message, state: FSMContext) -> None:
             reply_markup=MAIN_MENU_KB,
         )
         return
-    await message.answer("\n\n".join(cards), reply_markup=MAIN_MENU_KB)
+    await message.answer("\n\n".join(cards), reply_markup=MAIN_MENU_KB, **HTML)
 
 
 # --- «Друзья в городе» (флоу 0.5.4) ---
@@ -187,7 +190,7 @@ async def in_my_city(callback: CallbackQuery) -> None:
             text = "Сначала укажи свой город: кнопка «📍 Мой город» в меню."
         else:
             text = _city_report(session, callback.from_user.id, city)
-    await callback.message.answer(text, reply_markup=MAIN_MENU_KB)
+    await callback.message.answer(text, reply_markup=MAIN_MENU_KB, **HTML)
     await callback.answer()
 
 
@@ -214,13 +217,13 @@ async def lookup_typed(message: Message, state: FSMContext) -> None:
         if country is not None:
             await state.clear()
             text = _country_report(session, message.from_user.id, country)
-            await message.answer(text, reply_markup=MAIN_MENU_KB)
+            await message.answer(text, reply_markup=MAIN_MENU_KB, **HTML)
             return
         cities = search_cities(session, query)
         if len(cities) == 1:
             await state.clear()
             text = _city_report(session, message.from_user.id, cities[0])
-            await message.answer(text, reply_markup=MAIN_MENU_KB)
+            await message.answer(text, reply_markup=MAIN_MENU_KB, **HTML)
             return
         if cities:
             buttons = [
@@ -255,5 +258,5 @@ async def city_chosen(callback: CallbackQuery, state: FSMContext) -> None:
             else _city_report(session, callback.from_user.id, city)
         )
     if callback.message is not None:
-        await callback.message.answer(text, reply_markup=MAIN_MENU_KB)
+        await callback.message.answer(text, reply_markup=MAIN_MENU_KB, **HTML)
     await callback.answer()

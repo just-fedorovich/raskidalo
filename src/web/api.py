@@ -6,7 +6,9 @@
 """
 
 import asyncio
+from base64 import b64encode
 from datetime import date, timedelta
+from functools import partial
 from urllib.parse import quote
 
 from aiogram import Bot
@@ -42,10 +44,13 @@ from src.services.friends import (
     incoming_requests,
     list_friends,
     outgoing_count,
+    set_alias,
 )
 from src.services.invites import get_or_create_token
 from src.services.locations import confirm_location, set_location
 from src.services.metrics import collect, live
+from src.services.names import clean_alias, full_name, name_for
+from src.services.photos import get_photo, visible_photos
 from src.services.residence import prepare_move
 from src.services.settings import SEE, get_see, get_settings, set_see
 from src.services.trip_parse import MAX_AHEAD_DAYS, check_dates, format_dates
@@ -60,7 +65,7 @@ from src.services.trips import (
     user_trips,
     visible_part,
 )
-from src.services.users import update_name
+from src.services.users import refresh_name, update_name
 from src.services.viewing import view_user
 
 routes = web.RouteTableDef()
@@ -68,7 +73,8 @@ BOT = web.AppKey("bot", Bot)
 STORAGE = web.AppKey("storage", BaseStorage)
 
 STALE = timedelta(days=14)
-SWITCHES = ("invisible_mode", "notify_nearby", "ask_city", "findable")
+SWITCHES = ("invisible_mode", "notify_nearby", "ask_city", "findable", "show_photo")
+MAX_PHOTOS = 12  # за один запрос; остальные страница спросит следующим
 
 
 class Refusal(Exception):
@@ -104,8 +110,15 @@ def _path_id(request: web.Request) -> int:
     return _number(int(request.match_info["id"][:20]))
 
 
-def _person(user: User) -> dict:
-    return {"name": user.first_name or user.username or "Без имени", "username": user.username}
+def _person(session: Session, viewer_id: int, user: User) -> dict:
+    """tg — имя из Telegram, если зритель назвал друга по-своему."""
+    name, real = name_for(session, viewer_id, user), full_name(user)
+    return {
+        "id": user.telegram_id,
+        "name": name,
+        "username": user.username,
+        "tg": real if name != real else None,
+    }
 
 
 def _city(session: Session, city: City) -> dict:
@@ -121,7 +134,7 @@ def _city(session: Session, city: City) -> dict:
 # --- Карта ---
 
 
-def _pins(session: Session, friends: list[User]) -> tuple[list[dict], int]:
+def _pins(session: Session, user_id: int, friends: list[User]) -> tuple[list[dict], int]:
     """Булавки друзей и сколько друзей на карту не попало."""
     pins: dict[tuple, dict] = {}
     hidden = 0
@@ -150,7 +163,7 @@ def _pins(session: Session, friends: list[User]) -> tuple[list[dict], int]:
             }
             key = ("country", code)
         pin = pins.setdefault(key, {**place, "people": []})
-        pin["people"].append({**_person(friend), "ago": view.updated_ago})
+        pin["people"].append({**_person(session, user_id, friend), "ago": view.updated_ago})
     for pin in pins.values():
         pin["people"].sort(key=lambda p: p["name"])
     return list(pins.values()), hidden
@@ -174,7 +187,7 @@ def _trip_line(session: Session, trip: Trip) -> dict:
 
 def _home(session: Session, user_id: int) -> dict:
     friends = list_friends(session, user_id)
-    pins, hidden = _pins(session, friends)
+    pins, hidden = _pins(session, user_id, friends)
     location = session.get(Location, user_id)
     city = session.get(City, location.city_id) if location else None
     today = local_today(session, user_id)
@@ -188,7 +201,7 @@ def _home(session: Session, user_id: int) -> dict:
         "hidden": hidden,
         "asked": outgoing_count(session, user_id) > 0,
         "requests": [
-            {"id": u.telegram_id, **_person(u)} for u in incoming_requests(session, user_id)
+            _person(session, user_id, u) for u in incoming_requests(session, user_id)
         ],
         "trips": [_trip_line(session, t) for t in user_trips(session, user_id)],
         "settings": _settings(session, user_id),
@@ -206,6 +219,8 @@ def _home_response(user_id: int) -> web.Response:
 async def home(request: web.Request) -> web.Response:
     user_id = request["user"].id
     with SessionLocal.begin() as session:  # настройки могут создаться при чтении
+        if request.query.get("open"):
+            refresh_name(session, request["user"])
         data = _home(session, user_id)
         if request.query.get("open"):
             track(session, "webapp_opened", user_id, {"found": len(data["pins"])})
@@ -278,7 +293,7 @@ async def change_city(request: web.Request) -> web.Response:
         is_first = session.get(Location, me.id) is None
         city = session.get(City, city_id)
         moved = set_location(session, me.id, city)
-        update_name(session, me.id, me.first_name, me.username)
+        update_name(session, me.id, me.first_name, me.username, me.last_name)
         track(session, "location_updated", me.id, {"moved": moved, "via": "webapp"})
         label = city_label(session, city)
         session.flush()
@@ -327,7 +342,7 @@ async def change_settings(request: web.Request) -> web.Response:
 # --- Поездки ---
 
 
-def _meeting(meeting: Meeting, badge: str) -> dict:
+def _meeting(session: Session, viewer_id: int, meeting: Meeting, badge: str) -> dict:
     if meeting.date_from and meeting.date_to:
         # Попутчик в том же городе или друг, который в эти дни окажется рядом.
         dates = format_dates(meeting.date_from, meeting.date_to)
@@ -340,18 +355,19 @@ def _meeting(meeting: Meeting, badge: str) -> dict:
             distance = f"{meeting.distance_km:,}".replace(",", "\u00a0")
             place = f"{place}, {distance}\u00a0км"
         detail = f"{place}, {detail}" if detail else place
-    return {**_person(meeting.user), "badge": badge, "detail": detail}
+    return {**_person(session, viewer_id, meeting.user), "badge": badge, "detail": detail}
 
 
 def _ticket(session: Session, trip: Trip) -> dict:
     city = session.get(City, trip.city_id)
     home_city = session.get(City, trip.home_city_id) if trip.home_city_id else None
     found = radar(session, trip)
+    meet = partial(_meeting, session, trip.user_id)
     people = [
-        *(_meeting(m, "едет тоже") for m in found.crossing),
-        *(_meeting(m, "уже там") for m in found.here),
-        *(_meeting(m, "рядом") for m in found.nearby),
-        *(_meeting(m, "в той же стране") for m in found.country),
+        *(meet(m, "едет тоже") for m in found.crossing),
+        *(meet(m, "уже там") for m in found.here),
+        *(meet(m, "рядом") for m in found.nearby),
+        *(meet(m, "в той же стране") for m in found.country),
     ]
     return {
         "id": trip.id,
@@ -362,7 +378,7 @@ def _ticket(session: Session, trip: Trip) -> dict:
         "days": (trip.date_to - trip.date_from).days + 1,
         "km": distance_between(home_city, city) if home_city else None,
         "people": people,
-        "nearest": _meeting(found.nearest, "ближе всех") if found.nearest else None,
+        "nearest": meet(found.nearest, "ближе всех") if found.nearest else None,
         "friends": found.friends_total,
         "told": trip.announced_at_utc is not None,
         "can_tell": trip.announced_at_utc is None and bool(announce_targets(session, trip)),
@@ -426,7 +442,7 @@ async def cancel_trip(request: web.Request) -> web.Response:
 @routes.post(r"/api/trips/{id:\d+}/tell")
 async def tell_friends(request: web.Request) -> web.Response:
     with SessionLocal.begin() as session:
-        result, targets, text, kb = take_announcement(
+        result, messages, kb = take_announcement(
             session, request["user"].id, _path_id(request)
         )
     if result == "gone":
@@ -434,8 +450,8 @@ async def tell_friends(request: web.Request) -> web.Response:
     if result != "ok":
         raise Refusal(409, result, TELL_REFUSALS[result])
     bot = request.app[BOT]
-    sent = sum([await notify(bot, target, text, kb) for target in targets])
-    return web.json_response({"sent": sent, "total": len(targets)})
+    sent = sum([await notify(bot, target, text, kb) for target, text in messages])
+    return web.json_response({"sent": sent, "total": len(messages)})
 
 
 @routes.post(r"/api/trips/{id:\d+}/share")
@@ -495,7 +511,7 @@ async def add_friend(request: web.Request) -> web.Response:
         target = find_user_by_username(session, username[:64])
         if target is not None and can_find(session, me.id, target.telegram_id):
             target_id = target.telegram_id
-            name = target.first_name or target.username
+            name = full_name(target)
     if target_id is None:
         raise Refusal(
             404, "not_found", "В Раскидало этого человека пока не видно. Отправь ссылку."
@@ -504,6 +520,40 @@ async def add_friend(request: web.Request) -> web.Response:
     results = await request_people(bot, me, {target_id: name}, None)
     result = results[target_id]
     return web.json_response({"result": result, "text": RESULT_LINES[result]})
+
+
+@routes.post(r"/api/friends/{id:\d+}/alias")
+async def name_friend(request: web.Request) -> web.Response:
+    """Своё имя для друга. Пустое — вернуть имя из Telegram."""
+    user_id, friend_id = request["user"].id, _path_id(request)
+    text = (await _body(request)).get("alias")
+    if not isinstance(text, str):
+        raise BAD
+    alias = clean_alias(text)
+    with SessionLocal.begin() as session:
+        if not set_alias(session, user_id, friend_id, alias):
+            raise Refusal(409, "gone", "Вы уже не друзья.")
+        track(session, "friend_named", user_id, {"set": alias is not None, "via": "webapp"})
+    return _home_response(user_id)
+
+
+@routes.post("/api/photos")
+async def photos(request: web.Request) -> web.Response:
+    """Фото друзей: {id: картинка или null}. Чужих id в ответе не будет."""
+    ids = (await _body(request)).get("ids")
+    if not isinstance(ids, list) or len(ids) > MAX_PHOTOS:
+        raise BAD
+    wanted = [_number(i) for i in ids]
+    with SessionLocal() as session:
+        allowed = visible_photos(session, request["user"].id, wanted)
+    bot = request.app[BOT]
+    found = await asyncio.gather(*(get_photo(bot, i) for i in allowed))
+    return web.json_response(
+        {
+            str(i): f"data:image/jpeg;base64,{b64encode(body).decode()}" if body else None
+            for i, body in zip(allowed, found)
+        }
+    )
 
 
 @routes.post(r"/api/requests/{id:\d+}")

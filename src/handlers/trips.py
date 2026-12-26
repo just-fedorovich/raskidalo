@@ -25,7 +25,7 @@ from sqlalchemy.orm import Session
 
 from src.db.base import SessionLocal
 from src.db.models import City, Trip, User
-from src.handlers.nearby import display, who_is_here
+from src.handlers.nearby import display, who_is_here, with_username
 from src.keyboards import BACK_ROW, MAIN_MENU_KB
 from src.services.analytics import track
 from src.services.cities import (
@@ -38,6 +38,7 @@ from src.services.clock import utcnow
 from src.services.friends import get_friendship
 from src.services.invites import get_or_create_token
 from src.services.locations import set_location
+from src.services.names import name_for
 from src.services.residence import prepare_move
 from src.services.ticket import render_ticket
 from src.services.trip_parse import (
@@ -90,17 +91,18 @@ def _kb(rows: list[list[InlineKeyboardButton]]) -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
-def _name(user: User) -> str:
-    return display(FriendView(user, None, None, None, None))
+def _name(session: Session, viewer_id: int, user: User) -> str:
+    """Как viewer_id знает этого человека."""
+    return with_username(name_for(session, viewer_id, user), user.username)
 
 
-def _write_button(user: User, text: str = "💬 Написать") -> list[InlineKeyboardButton]:
+def _write_button(user: User, name: str) -> list[InlineKeyboardButton]:
     """Ссылка на чат. Без @username Telegram может её не открыть — тогда пусто."""
     if not user.username:
         return []
     return [
         InlineKeyboardButton(
-            text=f"{text}: {user.first_name or user.username}",
+            text=f"💬 Написать: {name}",
             url=f"https://t.me/{user.username}",
         )
     ]
@@ -109,7 +111,7 @@ def _write_button(user: User, text: str = "💬 Написать") -> list[Inlin
 # --- Тексты ---
 
 
-def _meeting_line(meeting: Meeting) -> str:
+def _meeting_line(session: Session, viewer_id: int, meeting: Meeting) -> str:
     parts = []
     if meeting.city_name is None:
         parts.append("город скрыт")
@@ -119,7 +121,7 @@ def _meeting_line(meeting: Meeting) -> str:
         parts.append(format_dates(meeting.date_from, meeting.date_to))
     elif meeting.updated_ago:
         parts.append(f"⏱ обновлено {meeting.updated_ago}")
-    return f"• {_name(meeting.user)} — {', '.join(parts)}"
+    return f"• {_name(session, viewer_id, meeting.user)} — {', '.join(parts)}"
 
 
 def trip_report(session: Session, trip: Trip) -> tuple[str, int]:
@@ -138,7 +140,7 @@ def trip_report(session: Session, trip: Trip) -> tuple[str, int]:
     )
     for title, meetings in sections:
         if meetings:
-            lines += [title, *(_meeting_line(m) for m in meetings), ""]
+            lines += [title, *(_meeting_line(session, trip.user_id, m) for m in meetings), ""]
     if not found.found:
         if found.friends_total == 0:
             lines.append(
@@ -154,7 +156,7 @@ def trip_report(session: Session, trip: Trip) -> tuple[str, int]:
             )
             lines.append(
                 "Своих там пока не видно. Ближе всех "
-                f"{_name(near.user)}: {near.city_name}, {near.distance_km} км{when}."
+                f"{_name(session, trip.user_id, near.user)}: {near.city_name}, {near.distance_km} км{when}."
             )
             lines.append("Перешли билет в общий чат: вдруг кто-то окажется рядом.")
         else:
@@ -186,13 +188,13 @@ def _trip_kb(session: Session, trip: Trip) -> InlineKeyboardMarkup:
 
 
 def match_message(
-    session: Session, theirs: Trip, first: date, last: date
+    session: Session, viewer_id: int, theirs: Trip, first: date, last: date
 ) -> tuple[str, InlineKeyboardMarkup]:
-    """Путешественнику: друг едет туда же."""
+    """Путешественнику viewer_id: друг едет туда же."""
     user = session.get(User, theirs.user_id)
     city = session.get(City, theirs.city_id)
     text = (
-        f"🎯 Вы пересечётесь! {_name(user)} тоже едет: {city_label(session, city)}.\n"
+        f"🎯 Вы пересечётесь! {_name(session, viewer_id, user)} тоже едет: {city_label(session, city)}.\n"
         f"Вместе вы там {format_dates(first, last)}."
     )
     return text, _kb([_button("👋 Давай увидимся", f"trip_meet:{theirs.id}")])
@@ -206,7 +208,7 @@ def coming_message(
         f"🎯 {display(view)} теперь там, куда ты едешь: {city_label(session, city)}.\n"
         f"Твоя поездка: {format_dates(first, last)}."
     )
-    write = _write_button(view.user)
+    write = _write_button(view.user, view.name)
     return text, _kb([write]) if write else None
 
 
@@ -548,30 +550,31 @@ TELL_REFUSALS = {
 
 def take_announcement(
     session: Session, user_id: int, trip_id: int
-) -> tuple[str, list[int], str, InlineKeyboardMarkup | None]:
-    """«Сказать им, что еду»: (итог, кому, текст, кнопки).
+) -> tuple[str, list[tuple[int, str]], InlineKeyboardMarkup | None]:
+    """«Сказать им, что еду»: (итог, [(кому, текст)], кнопки).
 
     Итог — ok или ключ TELL_REFUSALS. При ok поездка уже отмечена как
     объявленная, второй раз друзей не побеспокоим.
     """
     trip = own_trip(session, user_id, trip_id)
     if trip is None:
-        return "gone", [], "", None
+        return "gone", [], None
     if trip.announced_at_utc is not None:
-        return "already", [], "", None
+        return "already", [], None
     targets = announce_targets(session, trip)
     if not targets:
-        return "nobody", [], "", None
+        return "nobody", [], None
     trip.announced_at_utc = utcnow()
     me = session.get(User, user_id)
     city = session.get(City, trip.city_id)
-    text = (
-        f"✈️ {_name(me)} едет к тебе: {city_label(session, city)}, "
-        f"{format_dates(trip.date_from, trip.date_to)}.\n\nУвидитесь?"
-    )
+    where = f"{city_label(session, city)}, {format_dates(trip.date_from, trip.date_to)}"
+    messages = [
+        (target, f"✈️ {_name(session, target, me)} едет к тебе: {where}.\n\nУвидитесь?")
+        for target in targets
+    ]
     kb = _kb([_button("👋 Давай увидимся", f"trip_meet:{trip.id}")])
     track(session, "trip_announced", user_id, {"count": len(targets)})
-    return "ok", targets, text, kb
+    return "ok", messages, kb
 
 
 @router.callback_query(F.data.startswith("trip_tell:"))
@@ -580,21 +583,21 @@ async def tell_friends(callback: CallbackQuery) -> None:
 
     user_id = callback.from_user.id
     with SessionLocal.begin() as session:
-        result, targets, text, kb = take_announcement(session, user_id, _id(callback))
+        result, messages, kb = take_announcement(session, user_id, _id(callback))
         if result == "ok":
             new_kb = _trip_kb(session, own_trip(session, user_id, _id(callback)))
     if result != "ok":
         await callback.answer(TELL_REFUSALS[result], show_alert=result != "already")
         return
     await callback.answer()
-    sent = sum([await notify(callback.bot, target, text, kb) for target in targets])
+    sent = sum([await notify(callback.bot, target, text, kb) for target, text in messages])
     if callback.message is not None:
         try:
             await callback.message.edit_reply_markup(reply_markup=new_kb)
         except TelegramBadRequest:
             pass
         await callback.message.answer(
-            f"👋 Сказал своим: {sent} из {len(targets)}. Кто захочет увидеться, "
+            f"👋 Сказал своим: {sent} из {len(messages)}. Кто захочет увидеться, "
             "ответит кнопкой, и я сразу передам."
         )
 
@@ -613,10 +616,10 @@ async def want_to_meet(callback: CallbackQuery) -> None:
             return
         traveller = session.get(User, trip.user_id)
         traveller_id = trip.user_id
-        text = f"👋 {_name(me)} хочет увидеться! Твоя поездка: {_short(session, trip)}."
-        mine = _write_button(me)
-        theirs = _write_button(traveller)
-        name = _name(traveller)
+        text = f"👋 {_name(session, traveller_id, me)} хочет увидеться! Твоя поездка: {_short(session, trip)}."
+        mine = _write_button(me, name_for(session, traveller_id, me))
+        theirs = _write_button(traveller, name_for(session, user_id, traveller))
+        name = _name(session, user_id, traveller)
         track(session, "trip_meet", user_id)
     await notify(callback.bot, traveller_id, text, _kb([mine]) if mine else None)
     await callback.answer("Передал!")

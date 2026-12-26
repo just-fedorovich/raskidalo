@@ -13,7 +13,7 @@ from aiogram.utils.deep_linking import create_start_link, create_startgroup_link
 
 from src.db.base import SessionLocal
 from src.db.models import User
-from src.handlers.friends import _display, request_people
+from src.handlers.friends import _label, request_people
 from src.keyboards import BACK_ROW, MAIN_MENU_KB
 from src.services import rolls
 from src.services.analytics import track
@@ -108,7 +108,7 @@ def _roll_view(session, key: str, user_id: int) -> tuple[str, InlineKeyboardMark
         elif link.direction == "out":
             note = " — ждём ответа"
         if len(lines) <= 50:
-            lines.append(f"• {_display(person.first_name, person.username)}{note}")
+            lines.append(f"• {_label(person)}{note}")
     if len(people) > 50:
         lines.append(f"…и ещё {len(people) - 50}")
     if not new:
@@ -117,7 +117,7 @@ def _roll_view(session, key: str, user_id: int) -> tuple[str, InlineKeyboardMark
     buttons = [
         [
             InlineKeyboardButton(
-                text=f"➕ {_display(p.first_name, p.username)}"[:60],
+                text=f"➕ {_label(p)}"[:60],
                 callback_data=f"roll_add:{p.telegram_id}:{key}",
             )
         ]
@@ -153,7 +153,7 @@ async def add_from_roll(callback: CallbackQuery) -> None:
             and rolls.is_marked(session, key, me)
             and rolls.is_marked(session, key, target_id)
         )
-        name = _display(target.first_name, target.username) if allowed else ""
+        name = _label(target) if allowed else ""
     if not allowed:
         await callback.answer("Отметка устарела. Нажми «Я тут» в чате ещё раз.", show_alert=True)
         return
