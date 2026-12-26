@@ -2,6 +2,7 @@
 
 import unittest
 from datetime import date
+from pathlib import Path
 from unittest.mock import patch
 
 # Первым: этот модуль подменяет DATABASE_URL до импорта src.
@@ -99,6 +100,15 @@ class RegionsTest(unittest.TestCase):
             }
             allowed = {OWNER_COLUMN[name]} if name in OWNER_COLUMN else set()
             self.assertLessEqual(to_people, allowed, name)
+
+    def test_country_history_is_used_only_for_storage_rule(self) -> None:
+        """История стран хранится только ради закона, см. residence.py."""
+        users = {
+            path.name
+            for path in Path("src").rglob("*.py")
+            if "CountryStay" in path.read_text(encoding="utf-8")
+        }
+        self.assertEqual(users, {"models.py", "residence.py"})
 
     def test_migration_keeps_friendships_both_ways(self) -> None:
         def pairs() -> set:
