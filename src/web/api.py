@@ -279,7 +279,8 @@ def _meeting(meeting: Meeting, badge: str) -> dict:
     if badge not in ("едет тоже", "уже там"):
         place = meeting.city_name or "город скрыт"
         if meeting.distance_km:
-            place = f"{place}, {meeting.distance_km} км"
+            distance = f"{meeting.distance_km:,}".replace(",", "\u00a0")
+            place = f"{place}, {distance} км"
         detail = f"{place}, {detail}" if detail else place
     return {**_person(meeting.user), "badge": badge, "detail": detail}
 

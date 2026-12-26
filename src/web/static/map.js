@@ -28,6 +28,12 @@
       const svg = node('svg', {'aria-hidden': 'true', preserveAspectRatio: 'none'}, box);
       this.svg = svg;
       node('path', {class: 'land', d: W.d}, svg);
+      // Появляется, когда карту сдвинули: иначе своих можно потерять из виду.
+      this.home = document.createElement('button');
+      this.home.className = 'all';
+      this.home.textContent = 'Все свои';
+      this.home.hidden = true;
+      this.home.addEventListener('click', () => { this.touched = false; this.home.hidden = true; this.fit(); });
       this.needles = node('svg', {class: 'needles', 'aria-hidden': 'true'}, box);
       this.pins = pins.map((pin, i) => {
         const [x, y] = project(pin.lat, pin.lon);
@@ -46,6 +52,7 @@
         return {...pin, x, y, head, label, line: node('path', {}, this.needles)};
       });
       this.pins.forEach((p) => { p.lw = p.label.offsetWidth; p.lh = p.label.offsetHeight; });
+      box.append(this.home);
       if (!still) this.listen();
       this.watch = new ResizeObserver(() => this.resize());
       this.watch.observe(box);
@@ -88,6 +95,7 @@
 
     paint() {
       const {w, h, scale} = this;
+      this.home.hidden = !this.touched || !this.pins.length;
       const vw = w / scale, vh = h / scale;
       this.cx = clamp(this.cx, vw / 2, W.w - vw / 2);
       this.cy = clamp(this.cy, vh / 2, W.h - vh / 2);

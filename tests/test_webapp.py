@@ -385,7 +385,8 @@ class WebappTest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(self.tg.calls[-1].menu_button.web_app.url, "https://x.y")
 
     async def test_busy_port_does_not_stop_the_bot(self) -> None:
+        # Настоящий занятый порт не годится: Windows пускает на него второй сервер.
         with patch.object(server, "WEBAPP_URL", "https://x.y"), patch.object(
-            server, "PORT", self.client.server.port
+            server.web.TCPSite, "start", side_effect=OSError("порт занят")
         ), self.assertLogs("src.web.server", "ERROR"):
             await server.start_webapp(self.bot)
