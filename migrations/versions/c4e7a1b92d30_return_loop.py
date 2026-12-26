@@ -19,7 +19,10 @@ def upgrade() -> None:
     op.add_column("locations", sa.Column("announced_city_id", sa.Integer(), nullable=True))
     op.add_column("locations", sa.Column("last_check_at_utc", sa.DateTime(), nullable=True))
     # Города, указанные до Этапа 10, считаем уже известными друзьям.
-    op.execute("UPDATE locations SET announced_city_id = city_id")
+    # И не спрашиваем всех разом в день выкладки: первый вопрос — через 25 дней.
+    op.execute(
+        "UPDATE locations SET announced_city_id = city_id, last_check_at_utc = CURRENT_TIMESTAMP"
+    )
     op.add_column("friendships", sa.Column("mutual_at_utc", sa.DateTime(), nullable=True))
     op.add_column(
         "visibility_settings",
