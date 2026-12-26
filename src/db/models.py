@@ -1,9 +1,10 @@
-from datetime import datetime
+from datetime import date, datetime
 
 from sqlalchemy import (
     JSON,
     BigInteger,
     Boolean,
+    Date,
     DateTime,
     Float,
     ForeignKey,
@@ -93,3 +94,25 @@ class AnalyticsEvent(Base):
     user_id_anon: Mapped[str] = mapped_column(String(64))
     payload_json: Mapped[dict | None] = mapped_column(JSON)
     created_at_utc: Mapped[datetime] = mapped_column(DateTime)
+
+
+class Trip(Base):
+    """Будущая или идущая поездка (Этап 12). Прошедшие удаляются."""
+
+    __tablename__ = "trips"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    user_id: Mapped[int] = mapped_column(
+        ForeignKey("users.telegram_id"), index=True
+    )
+    city_id: Mapped[int] = mapped_column(ForeignKey("cities.id"), index=True)
+    # Куда человек вернётся: его город на момент создания поездки.
+    home_city_id: Mapped[int | None] = mapped_column(ForeignKey("cities.id"))
+    date_from: Mapped[date] = mapped_column(Date)
+    date_to: Mapped[date] = mapped_column(Date)
+    created_at_utc: Mapped[datetime] = mapped_column(DateTime)
+    # Когда нажали «Сказать своим»: второй раз не рассылаем.
+    announced_at_utc: Mapped[datetime | None] = mapped_column(DateTime)
+    # Когда сообщить друзьям, которые едут туда же; пусто — уже сообщили.
+    match_at_utc: Mapped[datetime | None] = mapped_column(DateTime)
+    # Последнее напоминание: soon | arrival | return.
+    last_prompt: Mapped[str | None] = mapped_column(String(16))

@@ -12,6 +12,7 @@ import io
 import sys
 import urllib.request
 import zipfile
+from pathlib import Path
 
 from sqlalchemy import func, select
 
@@ -40,6 +41,11 @@ RU_COUNTRY_NAMES = {
     "TR": "Турция", "UA": "Украина", "US": "США", "UZ": "Узбекистан",
     "VN": "Вьетнам",
 }
+# Остальные страны — из CLDR (UX-2), тот же файл читает миграция e8a3c17f5d24.
+COUNTRIES_CSV = Path(__file__).resolve().parent.parent / "src/data/countries_ru.csv"
+RU_COUNTRY_NAMES |= dict(
+    row.split(",", 1) for row in COUNTRIES_CSV.read_text(encoding="utf-8").splitlines()
+)
 
 
 def _download_to_temp(url: str) -> str:

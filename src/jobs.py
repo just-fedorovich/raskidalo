@@ -18,13 +18,16 @@ from aiogram.types import InlineKeyboardMarkup
 
 from src.db.base import SessionLocal
 from src.handlers.nearby import arrival_message, check_message
+from src.handlers.trips import coming_message, match_message, prompt_message
 from src.services.analytics import track
 from src.services.nearby import (
     LOUD_HOURS,
     local_hour,
     take_arrivals,
     take_city_checks,
+    wants_nearby,
 )
+from src.services.trips import purge_past, take_matches, take_prompts
 
 TICK_SECONDS = 60
 # Лимит Telegram — около 30 сообщений в секунду на бота, берём с запасом.
@@ -70,6 +73,9 @@ async def announce_arrivals(bot: Bot) -> None:
             text, kb = arrival_message(session, arrival.view, arrival.city)
             silent = local_hour(arrival.city) not in LOUD_HOURS
             outgoing += [(user_id, text, kb, silent) for user_id in arrival.recipient_ids]
+            for user_id, first, last in arrival.travellers:
+                text, kb = coming_message(session, arrival.view, arrival.city, first, last)
+                outgoing.append((user_id, text, kb, silent))
     for user_id, text, kb, silent in outgoing:
         if await notify(bot, user_id, text, kb, silent):
             _track(user_id, "nearby_notified")
@@ -92,7 +98,41 @@ def _track(user_id: int, event_type: str) -> None:
         track(session, event_type, user_id)
 
 
-JOBS = [announce_arrivals, ask_cities]
+async def announce_matches(bot: Bot) -> None:
+    """«Вы пересечётесь в Тбилиси» — обоим путешественникам (Этап 12)."""
+    with SessionLocal.begin() as session:
+        outgoing = []
+        for match in take_matches(session):
+            for mine, theirs in (
+                (match.trip, match.other),
+                (match.other, match.trip),
+            ):
+                if wants_nearby(session, mine.user_id):
+                    outgoing.append(
+                        (
+                            mine.user_id,
+                            *match_message(session, theirs, match.first, match.last),
+                        )
+                    )
+    for user_id, text, kb in outgoing:
+        if await notify(bot, user_id, text, kb):
+            _track(user_id, "trip_match_notified")
+
+
+async def remind_trips(bot: Bot) -> None:
+    """Перед поездкой, в день приезда и после возвращения (Этап 12)."""
+    with SessionLocal.begin() as session:
+        purge_past(session)
+        outgoing = [
+            (trip.user_id, kind, *prompt_message(session, kind, trip))
+            for kind, trip in take_prompts(session)
+        ]
+    for user_id, kind, text, kb in outgoing:
+        if await notify(bot, user_id, text, kb):
+            _track(user_id, f"trip_prompt_{kind}")
+
+
+JOBS = [announce_arrivals, ask_cities, announce_matches, remind_trips]
 
 
 async def run_jobs(bot: Bot) -> None:

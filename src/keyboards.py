@@ -6,7 +6,7 @@ AUTHOR_URL = "https://t.me/fedorovich?text=" + quote("Привет! Я насч�
 
 # Единое главное меню бота. Кнопки-заглушки оживают по этапам:
 # set_city — Этап 3, add_friend/my_friends — Этап 4,
-# find_friend/friends_in_city — Этап 5, settings — Этап 6.
+# find_friend/friends_in_city — Этап 5, settings — Этап 6, trip — Этап 12.
 
 NEW_USER_KB = InlineKeyboardMarkup(
     inline_keyboard=[
@@ -16,6 +16,7 @@ NEW_USER_KB = InlineKeyboardMarkup(
 
 MAIN_MENU_KB = InlineKeyboardMarkup(
     inline_keyboard=[
+        [InlineKeyboardButton(text="✈️ Еду в город", callback_data="trip")],
         [InlineKeyboardButton(text="📍 Обновить город", callback_data="set_city")],
         [
             InlineKeyboardButton(text="➕ Добавить друга", callback_data="add_friend"),

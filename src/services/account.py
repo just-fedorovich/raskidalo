@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session
 
 from src.db.models import Friendship, Location, User, VisibilitySettings
 from src.services.clock import utcnow
+from src.services.trips import delete_user_trips
 
 
 def delete_account(session: Session, user_id: int) -> bool:
@@ -30,6 +31,7 @@ def delete_account(session: Session, user_id: int) -> bool:
             )
         )
     )
+    delete_user_trips(session, user_id)
     user.first_name = "Удалённый аккаунт"
     user.username = None
     user.invite_token = None

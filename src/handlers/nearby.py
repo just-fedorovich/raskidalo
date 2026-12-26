@@ -12,6 +12,8 @@ from src.services.cities import city_label
 from src.services.locations import confirm_location
 from src.services.nearby import pending_recipients
 from src.services.settings import get_settings
+from src.services.trip_parse import format_dates
+from src.services.trips import radar, user_trips, visible_part
 from src.services.viewing import (
     FriendView,
     friends_in_city,
@@ -95,7 +97,32 @@ def who_is_here(session: Session, user_id: int, city: City) -> str | None:
 
 
 def new_friend_line(session: Session, viewer_id: int, friend_id: int) -> str:
-    """Строка для сообщения о новой дружбе: где друг сейчас. Пусто, если скрыто."""
+    """Строки для сообщения о новой дружбе: где друг и пересечётесь ли вы."""
+    return _friend_place(session, viewer_id, friend_id) + _friend_trip(
+        session, viewer_id, friend_id
+    )
+
+
+def _friend_trip(session: Session, viewer_id: int, friend_id: int) -> str:
+    """Поездка одного из двоих, в которой они могут увидеться (Этап 12)."""
+    for trip in user_trips(session, viewer_id):
+        found = radar(session, trip)
+        if any(
+            m.user.telegram_id == friend_id for m in (*found.crossing, *found.here)
+        ):
+            city = session.get(City, trip.city_id)
+            dates = format_dates(trip.date_from, trip.date_to)
+            return f"\n🎯 Вы пересечётесь в твоей поездке: {city.name_ru}, {dates}."
+    mine = my_city(session, viewer_id)
+    if mine is not None and visible_part(session, friend_id) == "city":
+        for trip in user_trips(session, friend_id):
+            if trip.city_id == mine.id:
+                dates = format_dates(trip.date_from, trip.date_to)
+                return f"\n🎯 Скоро в твоём городе: {dates}."
+    return ""
+
+
+def _friend_place(session: Session, viewer_id: int, friend_id: int) -> str:
     friend = session.get(User, friend_id)
     if friend is None:
         return ""
