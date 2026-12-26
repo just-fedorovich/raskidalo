@@ -10,6 +10,7 @@ from aiogram.types import (
 
 from src.db.base import SessionLocal
 from src.db.models import User
+from src.handlers.nearby import new_friend_line
 from src.keyboards import MAIN_MENU_KB
 from src.services.invites import via_payload
 from src.services.analytics import track
@@ -67,6 +68,7 @@ async def username_typed(message: Message, state: FSMContext) -> None:
     my_id = message.from_user.id
     target_id = None
     target_label = None
+    my_line = target_line = ""
     with SessionLocal.begin() as session:
         target = find_user_by_username(session, message.text or "")
         if target is None:
@@ -79,6 +81,8 @@ async def username_typed(message: Message, state: FSMContext) -> None:
                 track(session, "friend_request_sent", my_id)
             elif result == "auto_mutual":
                 track(session, "friend_request_accepted", my_id)
+                my_line = new_friend_line(session, my_id, target_id)
+                target_line = new_friend_line(session, target_id, my_id)
 
     if result == "not_found":
         await message.answer(
@@ -105,12 +109,12 @@ async def username_typed(message: Message, state: FSMContext) -> None:
         )
     elif result == "auto_mutual":
         await message.answer(
-            f"Встречная заявка! Вы с {target_label} теперь друзья ✅",
+            f"Встречная заявка! Вы с {target_label} теперь друзья ✅{my_line}",
             reply_markup=MAIN_MENU_KB,
         )
         try:
             await message.bot.send_message(
-                target_id, f"🤝 Вы с {me_label} теперь друзья!"
+                target_id, f"🤝 Вы с {me_label} теперь друзья!{target_line}"
             )
         except Exception:
             pass
@@ -187,14 +191,21 @@ async def cb_accept(callback: CallbackQuery) -> None:
                 callback.from_user.id,
                 via_payload(session, callback.from_user.id, from_id),
             )
+            my_line = new_friend_line(session, callback.from_user.id, from_id)
+            their_line = new_friend_line(session, from_id, callback.from_user.id)
     if not ok:
         await callback.answer("Заявка уже неактуальна.", show_alert=True)
         return
     await callback.answer("Готово!")
     if callback.message is not None:
-        await callback.message.answer("Вы теперь друзья 🤝", reply_markup=MAIN_MENU_KB)
+        await callback.message.answer(
+            f"Вы теперь друзья 🤝{my_line}", reply_markup=MAIN_MENU_KB
+        )
     try:
-        await callback.bot.send_message(from_id, "🤝 Твоя заявка в друзья принята!")
+        label = _display(callback.from_user.first_name, callback.from_user.username)
+        await callback.bot.send_message(
+            from_id, f"🤝 Вы с {label} теперь друзья!{their_line}"
+        )
     except Exception:
         pass
 

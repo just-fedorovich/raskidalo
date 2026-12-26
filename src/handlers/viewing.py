@@ -9,7 +9,8 @@ from aiogram.types import (
 )
 
 from src.db.base import SessionLocal
-from src.db.models import City
+from src.db.models import City, Country
+from src.handlers.nearby import display, friend_line
 from src.keyboards import MAIN_MENU_KB
 from src.services.analytics import track
 from src.services.cities import city_label, search_cities
@@ -33,15 +34,8 @@ class CityLookup(StatesGroup):
     waiting_for_city = State()
 
 
-def _display(view: FriendView) -> str:
-    name = view.user.first_name or "Без имени"
-    if view.user.username:
-        name = f"{name} (@{view.user.username})"
-    return name
-
-
 def _card(view: FriendView) -> str:
-    lines = [f"👤 {_display(view)}"]
+    lines = [f"👤 {display(view)}"]
     if view.country_name is None:
         lines.append("📍 локация скрыта или не указана")
     else:
@@ -63,10 +57,20 @@ def _city_report(session, me_telegram_id: int, city: City) -> str:
     )
     label = city_label(session, city)
     if not views:
-        return f"В городе {label} пока никого из твоих друзей."
+        # UX-6: в городе пусто — показываем друзей по всей стране.
+        country = session.get(Country, city.country_code)
+        around = friends_in_country(session, me_telegram_id, country.name_ru) if country else []
+        if not around:
+            return f"В городе {label} пока никого из твоих друзей."
+        lines = [
+            f"В городе {label} твоих друзей сейчас не видно.",
+            "",
+            f"🌍 Зато в стране {country.name_ru} — друзей: {len(around)}",
+        ]
+        lines += [friend_line(v, with_city=True) for v in around]
+        return "\n".join(lines)
     lines = [f"🏙 {label} — друзей: {len(views)}"]
-    for v in views:
-        lines.append(f"• {_display(v)} — ⏱ обновлено {v.updated_ago}")
+    lines += [friend_line(v) for v in views]
     return "\n".join(lines)
 
 
@@ -81,9 +85,7 @@ def _country_report(session, me_telegram_id: int, country) -> str:
     if not views:
         return f"В стране {country.name_ru} пока никого из твоих друзей."
     lines = [f"🌍 {country.name_ru} — друзей: {len(views)}"]
-    for v in views:
-        place = f", {v.city_name}" if v.city_name else ""
-        lines.append(f"• {_display(v)}{place} — ⏱ обновлено {v.updated_ago}")
+    lines += [friend_line(v, with_city=True) for v in views]
     return "\n".join(lines)
 
 

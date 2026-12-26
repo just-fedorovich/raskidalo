@@ -8,13 +8,15 @@
 
 import argparse
 import sys
-from datetime import datetime
+from collections import Counter
+from datetime import datetime, timedelta
 
 from sqlalchemy import select
 
 from src.db.base import SessionLocal
 from src.db.models import AnalyticsEvent, Friendship, Location, User
 from src.services.analytics import anon_user_id
+from src.services.clock import utcnow
 
 sys.stdout.reconfigure(encoding="utf-8")
 
@@ -31,6 +33,13 @@ with SessionLocal() as session:
         )
     )
     located = set(session.scalars(select(Location.user_id)))
+    fresh = set(
+        session.scalars(
+            select(Location.user_id).where(
+                Location.updated_at_utc >= utcnow() - timedelta(days=30)
+            )
+        )
+    )
     befriended: set[int] = set()
     for a, b in session.execute(
         select(Friendship.user_a_id, Friendship.user_b_id).where(
@@ -55,6 +64,7 @@ accepted = 0
 last_city: dict[str, int] = {}
 city_changes = 0
 city_changers: set[str] = set()
+returns: Counter[str] = Counter()
 
 for event_type, anon, payload, created_at in events:
     payload = payload or {}
@@ -70,6 +80,8 @@ for event_type, anon, payload, created_at in events:
         last_city[anon] = city_id
     elif not recent:
         continue
+    elif event_type in ("nearby_notified", "city_check_sent", "location_confirmed"):
+        returns[event_type] += 1
     elif event_type == "invite_created":
         invites_created += 1
     elif event_type == "invite_opened":
@@ -101,3 +113,8 @@ row("дружб заключено по ссылке", accepted)
 print("\nГорода")
 row("смен города", city_changes)
 row("людей сменили город", len(city_changers))
+print("\nВозврат")
+row("город свежее 30 дней (люди)", len(with_city & fresh), len(with_city))
+row("«друг в твоём городе» отправлено", returns["nearby_notified"])
+row("«ты всё ещё в X?» отправлено", returns["city_check_sent"])
+row("город подтверждён кнопкой", returns["location_confirmed"])

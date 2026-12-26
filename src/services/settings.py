@@ -3,6 +3,8 @@
 level: 'friends' — локацию видят только взаимные друзья; 'none' — никто.
 granularity: 'country_city' | 'country_only' | 'nothing' — что именно видно.
 invisible_mode: невидимка — временный «выключатель» поверх level (ADR-14).
+notify_nearby: сообщать, когда друг приехал в мой город (Этап 10).
+ask_city: раз в 3–4 недели спрашивать «ты всё ещё в X?» (Этап 10).
 
 Строка настроек создаётся при регистрации (Этап 2); get_settings страхует
 случай, когда её нет (старые записи), — создаёт с дефолтами ADR-1.
@@ -25,6 +27,8 @@ def get_settings(session: Session, user_id: int) -> VisibilitySettings:
             level="friends",
             granularity="country_city",
             invisible_mode=False,
+            notify_nearby=True,
+            ask_city=True,
         )
         session.add(settings)
         session.flush()

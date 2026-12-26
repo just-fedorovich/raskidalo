@@ -7,7 +7,9 @@ from src.config.settings import BOT_TOKEN, ENV, SENTRY_DSN
 from src.handlers.account import router as account_router
 from src.handlers.friends import router as friends_router
 from src.handlers.invites import router as invites_router
+from src.handlers.nearby import router as nearby_router
 from src.handlers.viewing import router as viewing_router
+from src.jobs import run_jobs
 from src.middlewares import ThrottleMiddleware
 from src.handlers.location import router as location_router
 from src.handlers.settings import router as settings_router
@@ -36,9 +38,14 @@ async def main() -> None:
     dp.include_router(friends_router)
     dp.include_router(invites_router)
     dp.include_router(viewing_router)
+    dp.include_router(nearby_router)
     dp.include_router(settings_router)
     dp.include_router(account_router)
-    await dp.start_polling(bot)
+    jobs = asyncio.create_task(run_jobs(bot))
+    try:
+        await dp.start_polling(bot)
+    finally:
+        jobs.cancel()
 
 
 if __name__ == "__main__":

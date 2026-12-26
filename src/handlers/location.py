@@ -13,6 +13,7 @@ from aiogram.types import (
 
 from src.db.base import SessionLocal
 from src.db.models import City
+from src.handlers.nearby import who_is_here
 from src.keyboards import MAIN_MENU_KB
 from src.services.analytics import track
 from src.services.cities import city_label, nearest_cities, search_cities
@@ -107,12 +108,14 @@ async def city_picked(callback: CallbackQuery, state: FSMContext) -> None:
         city = session.get(City, city_id)
         if city is None:
             label = None
+            nearby = None
         else:
             set_location(session, callback.from_user.id, city)
             track(
                 session, "location_updated", callback.from_user.id, {"city_id": city_id}
             )
             label = city_label(session, city)
+            nearby = who_is_here(session, callback.from_user.id, city)
     if label is None:
         await callback.answer("Этого города больше нет в списке.", show_alert=True)
         return
@@ -124,5 +127,5 @@ async def city_picked(callback: CallbackQuery, state: FSMContext) -> None:
             f"Сохранил! Твой город: {label}. Обновлено только что.",
             reply_markup=ReplyKeyboardRemove(),
         )
-        await callback.message.answer("Что дальше?", reply_markup=MAIN_MENU_KB)
+        await callback.message.answer(nearby or "Что дальше?", reply_markup=MAIN_MENU_KB)
     await callback.answer()
