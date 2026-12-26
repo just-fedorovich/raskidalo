@@ -41,6 +41,25 @@ if SENTRY_DSN:
     )
 
 
+# Видно в пустом чате, над кнопкой Start. Ссылки нажимаются. До 512 знаков.
+DESCRIPTION = (
+    "Всех раскидало. Кто теперь где?\n\n"
+    "Я помню, в каком городе сейчас твои друзья, и подскажу, с кем пересечься "
+    "в поездке. Напиши «лечу в Тбилиси 3–7 января», и узнаешь, кто из своих уже там.\n\n"
+    "Видно только страну и город, и только взаимным друзьям. "
+    "Без приложений, паролей и почты.\n\n"
+    "🌍 Сайт: raskidalo.org\n"
+    "🗞 Что нового: raskidalo.org/news"
+)
+# Видно в профиле бота и рядом со ссылкой на него. До 120 знаков.
+# На айфоне ссылки в профиле могут не нажиматься: так устроен Telegram.
+SHORT_DESCRIPTION = (
+    "Кто где из своих и с кем пересечься в поездке.\n"
+    "Сайт: raskidalo.org\n"
+    "Что нового: raskidalo.org/news"
+)
+
+
 async def set_commands(bot: Bot) -> None:
     """Список команд у поля ввода. Его сбой не должен мешать запуску."""
     try:
@@ -51,6 +70,17 @@ async def set_commands(bot: Bot) -> None:
             ],
             scope=BotCommandScopeAllPrivateChats(),
         )
+    except Exception as error:
+        sentry_sdk.capture_exception(error)
+
+
+async def set_profile(bot: Bot) -> None:
+    """Описание бота. Правим здесь, а не в @BotFather: при запуске оно вернётся."""
+    try:
+        if (await bot.get_my_description()).description != DESCRIPTION:
+            await bot.set_my_description(DESCRIPTION)
+        if (await bot.get_my_short_description()).short_description != SHORT_DESCRIPTION:
+            await bot.set_my_short_description(SHORT_DESCRIPTION)
     except Exception as error:
         sentry_sdk.capture_exception(error)
 
@@ -79,6 +109,7 @@ async def main() -> None:
     # Последним: он разбирает любой текст, который не забрали остальные.
     dp.include_router(trips_router)
     await set_commands(bot)
+    await set_profile(bot)
     jobs = asyncio.create_task(run_jobs(bot))
     board = asyncio.create_task(run_notion_stats())
     webapp = await start_webapp(bot, dp.storage)
