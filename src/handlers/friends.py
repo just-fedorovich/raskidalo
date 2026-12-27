@@ -1,6 +1,7 @@
 ﻿from datetime import datetime, timedelta
 
 from aiogram import Bot, F, Router
+from aiogram.exceptions import TelegramAPIError
 from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
 from aiogram.types import (
@@ -18,8 +19,9 @@ from aiogram.types import (
 from src.db.base import SessionLocal
 from src.db.models import User
 from src.handlers.nearby import new_friend_line
+from src.handlers.menu import show_screen
 from src.jobs import notify
-from src.keyboards import BACK_ROW, MAIN_MENU_KB, menu_row
+from src.keyboards import BACK, BACK_ROW, MAIN_MENU_KB, menu_row
 from src.services.invites import via_payload
 from src.services.analytics import track
 from src.services.clock import utcnow
@@ -52,7 +54,8 @@ PICK_KB = ReplyKeyboardMarkup(
                     request_username=True,
                 ),
             )
-        ]
+        ],
+        [KeyboardButton(text=BACK)],
     ],
     resize_keyboard=True,
     one_time_keyboard=True,
@@ -186,7 +189,7 @@ async def ask_username(callback: CallbackQuery, state: FSMContext) -> None:
     if callback.message is not None:
         await callback.message.answer(
             "Кого добавить? Нажми кнопку внизу и отметь до 10 своих из Telegram.\n\n"
-            "Ещё можно прислать username или карточку контакта. "
+            "Ещё можно прислать @username или карточку контакта. "
             "Номера и имена тех, кого в Раскидало нет, я не сохраняю.",
             reply_markup=PICK_KB,
         )
@@ -243,9 +246,11 @@ async def username_typed(message: Message, state: FSMContext) -> None:
             people = {target.telegram_id: _display(target.first_name, target.username)}
     if not people:
         await message.answer(
-            "Такого пользователя в Раскидало пока не видно. Позови его кнопкой "
-            "«📨 Позвать друга» в меню или пришли другой username. "
-            "Выйти из режима добавления: /start."
+            "Этого человека в Раскидало пока не видно. "
+            "Пришли другой @username или позови по ссылке.",
+            reply_markup=InlineKeyboardMarkup(
+                inline_keyboard=[menu_row(("📨 Позвать по ссылке", "invite")), BACK_ROW]
+            ),
         )
         return
     await state.clear()
@@ -259,22 +264,26 @@ def _where(view: FriendView) -> str:
     return f"{place} ({view.updated_ago})"
 
 
-@router.callback_query(F.data == "my_friends")
-async def my_friends(callback: CallbackQuery, state: FSMContext) -> None:
-    """Раздел «Друзья»: заявки, кто где и всё, что можно сделать."""
-    await state.clear()
-    me = callback.from_user.id
+REQUESTS_TITLE = "📨 Заявки тебе"
+
+
+def _friends_screen(me: int, opened: bool = True) -> tuple[str, InlineKeyboardMarkup]:
+    """Раздел «Друзья»: заявки, кто где и всё, что можно сделать.
+
+    opened=False — список обновили после ответа на заявку, в статистику не идёт.
+    """
     lines: list[str] = []
     rows: list[list[InlineKeyboardButton]] = []
     with SessionLocal.begin() as session:
         incoming = incoming_requests(session, me)
         views = [view_user(session, u) for u in list_friends(session, me)]
-        track(
-            session, "friends_viewed", me,
-            {"found": sum(v.country_name is not None for v in views)},
-        )
+        if opened:
+            track(
+                session, "friends_viewed", me,
+                {"found": sum(v.country_name is not None for v in views)},
+            )
         if incoming:
-            lines += ["📨 Заявки тебе, прими или отклони кнопками:"]
+            lines += [f"{REQUESTS_TITLE}, прими или отклони кнопками:"]
             lines += [f"• {_display(u.first_name, u.username)}" for u in incoming[:MAX_LINES]]
             lines.append("")
             if len(incoming) > 1:
@@ -289,7 +298,7 @@ async def my_friends(callback: CallbackQuery, state: FSMContext) -> None:
                 for u in incoming[:MAX_LINES]
             ]
         if views:
-            lines.append(f"👥 Твои друзья — {len(views)}:")
+            lines.append(f"👥 Твои друзья: {len(views)}")
             lines += [
                 f"• {_display(v.user.first_name, v.user.username)} — {_where(v)}"
                 for v in views[:MAX_LINES]
@@ -303,14 +312,37 @@ async def my_friends(callback: CallbackQuery, state: FSMContext) -> None:
     if views:
         rows.append(menu_row(("🗑 Убрать из друзей", "fr_list")))
     rows.append(BACK_ROW)
+    return "\n".join(lines)[:4096], InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+@router.callback_query(F.data == "my_friends")
+async def my_friends(callback: CallbackQuery, state: FSMContext) -> None:
+    await state.clear()
+    me = callback.from_user.id
+    await show_screen(callback, *_friends_screen(me))
     if callback.message is not None:
-        await callback.message.answer(
-            "\n".join(lines)[:4096], reply_markup=InlineKeyboardMarkup(inline_keyboard=rows)
-        )
         from src.handlers.hints import show_hint  # hints сам берёт отсюда заявки
 
         await show_hint(callback.bot, me)
     await callback.answer()
+
+
+async def _settle(callback: CallbackQuery, note: str = "") -> None:
+    """Заявка разобрана: обновить список или убрать кнопки под уведомлением."""
+    message = callback.message
+    text = getattr(message, "text", None)
+    if not text:
+        return
+    try:
+        if text.startswith(REQUESTS_TITLE):
+            text, kb = _friends_screen(callback.from_user.id, opened=False)
+            await message.edit_text(text, reply_markup=kb)
+        elif note:
+            await message.edit_text(f"{text}\n\n{note}", reply_markup=None)
+        else:
+            await message.edit_reply_markup(reply_markup=None)
+    except TelegramAPIError:
+        pass  # сообщение слишком старое: ответ человек уже получил
 
 
 @router.callback_query(F.data == "fr_list")
@@ -320,13 +352,13 @@ async def choose_to_remove(callback: CallbackQuery) -> None:
             menu_row((f"🗑 {_display(u.first_name, u.username)}"[:60], f"fr_remove:{u.telegram_id}"))
             for u in list_friends(session, callback.from_user.id)[:MAX_REMOVE]
         ]
-    if callback.message is not None:
-        await callback.message.answer(
-            "Кого убрать из друзей? Перед удалением переспрошу."
-            if rows
-            else "Друзей пока нет.",
-            reply_markup=InlineKeyboardMarkup(inline_keyboard=[*rows, BACK_ROW]),
-        )
+    await show_screen(
+        callback,
+        "🗑 Кого убрать из друзей? Я ещё переспрошу." if rows else "👥 Друзей пока нет.",
+        InlineKeyboardMarkup(
+            inline_keyboard=[*rows, menu_row(("⬅️ К друзьям", "my_friends"))]
+        ),
+    )
     await callback.answer()
 
 
@@ -351,8 +383,10 @@ async def cb_accept(callback: CallbackQuery) -> None:
     my_line = await accept_and_tell(callback.bot, callback.from_user, from_id)
     if my_line is None:
         await callback.answer("Заявка уже неактуальна.", show_alert=True)
+        await _settle(callback)
         return
     await callback.answer("Готово!")
+    await _settle(callback)
     if callback.message is not None:
         await callback.message.answer(
             f"Вы теперь друзья 🤝{my_line}", reply_markup=MAIN_MENU_KB
@@ -372,6 +406,7 @@ async def cb_accept_all(callback: CallbackQuery) -> None:
     accepted = [line for line in lines if line is not None]
     if callback.message is None:
         return
+    await _settle(callback)
     if not accepted:
         await callback.message.answer("Новых заявок нет.", reply_markup=MAIN_MENU_KB)
         return
@@ -392,6 +427,7 @@ async def cb_block(callback: CallbackQuery) -> None:
         else "Заявка уже неактуальна.",
         show_alert=True,
     )
+    await _settle(callback, "🚫 Больше не покажу заявок от этого человека." if ok else "")
 
 
 @router.callback_query(F.data.startswith("fr_decline:"))
@@ -402,6 +438,7 @@ async def cb_decline(callback: CallbackQuery) -> None:
         if ok:
             track(session, "friend_request_declined", callback.from_user.id)
     await callback.answer("Заявка отклонена." if ok else "Заявка уже неактуальна.")
+    await _settle(callback, "❌ Заявка отклонена." if ok else "")
 
 
 # --- Удаление из друзей (Этап 6, флоу 0.5.7) ---
@@ -416,13 +453,8 @@ async def cb_remove_yes(callback: CallbackQuery) -> None:
         ok = remove_friend(session, callback.from_user.id, other_id)
         if ok:
             track(session, "friend_removed", callback.from_user.id)
-    await callback.answer("Удалено." if ok else "Вы уже не друзья.")
-    if ok and callback.message is not None:
-        await callback.message.answer(
-            "Готово: вы больше не друзья. Второй стороне уведомление "
-            "не отправляется.",
-            reply_markup=MAIN_MENU_KB,
-        )
+    await callback.answer("Готово. Сообщать об этом не буду." if ok else "Вы уже не друзья.")
+    await show_screen(callback, *_friends_screen(callback.from_user.id, opened=False))
 
 
 @router.callback_query(F.data.startswith("fr_remove:"))
@@ -433,23 +465,23 @@ async def cb_remove_confirm(callback: CallbackQuery) -> None:
         label = (
             _display(other.first_name, other.username)
             if other is not None
-            else "этого пользователя"
+            else "этого человека"
         )
     kb = InlineKeyboardMarkup(
         inline_keyboard=[
             [
                 InlineKeyboardButton(
-                    text="✅ Да, удалить",
+                    text="🗑 Да, убрать",
                     callback_data=f"fr_remove_yes:{other_id}",
                 ),
-                InlineKeyboardButton(text="❌ Отмена", callback_data="my_friends"),
+                InlineKeyboardButton(text="Оставить", callback_data="fr_list"),
             ]
         ]
     )
-    if callback.message is not None:
-        await callback.message.answer(
-            f"Удалить {label} из друзей? Дружба разорвётся у обоих; "
-            "уведомление не придёт. Повторную заявку можно отправить позже.",
-            reply_markup=kb,
-        )
+    await show_screen(
+        callback,
+        f"🗑 Убрать {label} из друзей? Вы перестанете видеть города друг друга. "
+        "Уведомление не придёт, а позвать снова можно в любой момент.",
+        kb,
+    )
     await callback.answer()

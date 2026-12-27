@@ -26,11 +26,12 @@ from sqlalchemy.orm import Session
 from src.db.base import SessionLocal
 from src.db.models import City, Trip, User
 from src.handlers.nearby import display, who_is_here
-from src.keyboards import MAIN_MENU_KB
+from src.keyboards import BACK_ROW, MAIN_MENU_KB
 from src.services.analytics import track
 from src.services.cities import (
     biggest_cities,
     city_label,
+    city_labels,
     distance_between,
     find_places,
 )
@@ -226,7 +227,7 @@ def prompt_message(
                 [
                     _button("✅ Да, я здесь", f"trip_here:{trip.id}"),
                     _button("⏳ Ещё нет", f"trip_later:{trip.id}"),
-                    _button("🗑 Поездка отменилась", f"trip_del:{trip.id}"),
+                    _button("🗑 Поездка отменилась", f"trip_del_yes:{trip.id}"),
                 ]
             ),
         )
@@ -257,7 +258,7 @@ async def ask_trip(callback: CallbackQuery, state: FSMContext) -> None:
         ]
     if callback.message is not None:
         text = f"{ASK_TRIP}\n\nТвои поездки:" if rows else ASK_TRIP
-        await callback.message.answer(text, reply_markup=_kb(rows) if rows else None)
+        await callback.message.answer(text, reply_markup=_kb([*rows, BACK_ROW]))
     await callback.answer()
 
 
@@ -302,7 +303,10 @@ async def trip_typed(message: Message, state: FSMContext) -> None:
             choices = _country_choices(session, user_id, country)
         elif len(cities) > 1:
             choices = cities
-        rows = [_button(city_label(session, c), f"trip_city:{c.id}") for c in choices]
+        rows = [
+            _button(label, f"trip_city:{c.id}")
+            for c, label in zip(choices, city_labels(session, choices))
+        ]
         country_name = country.name_ru if country else None
 
     await state.set_state(NewTrip.waiting)
@@ -691,7 +695,47 @@ async def staying(callback: CallbackQuery) -> None:
     await callback.answer()
 
 
+# "trip_del_yes:" не начинается с "trip_del:", обработчики не конфликтуют.
 @router.callback_query(F.data.startswith("trip_del:"))
+async def confirm_cancel(callback: CallbackQuery) -> None:
+    """Отменённую поездку не вернуть, поэтому переспрашиваем на том же месте."""
+    trip_id = _id(callback)
+    with SessionLocal() as session:
+        exists = own_trip(session, callback.from_user.id, trip_id) is not None
+    if not exists:
+        await callback.answer("Этой поездки уже нет.", show_alert=True)
+        return
+    await callback.answer()
+    await _swap_buttons(
+        callback,
+        _kb(
+            [
+                _button("🗑 Да, отменить поездку", f"trip_del_yes:{trip_id}"),
+                _button("Оставить", f"trip_keep:{trip_id}"),
+            ]
+        ),
+    )
+
+
+@router.callback_query(F.data.startswith("trip_keep:"))
+async def keep_trip(callback: CallbackQuery) -> None:
+    with SessionLocal() as session:
+        trip = own_trip(session, callback.from_user.id, _id(callback))
+        kb = _trip_kb(session, trip) if trip is not None else None
+    await callback.answer("Поездка в силе" if kb else "Этой поездки уже нет.")
+    await _swap_buttons(callback, kb)
+
+
+async def _swap_buttons(callback: CallbackQuery, kb: InlineKeyboardMarkup | None) -> None:
+    if callback.message is None:
+        return
+    try:
+        await callback.message.edit_reply_markup(reply_markup=kb)
+    except TelegramBadRequest:
+        pass
+
+
+@router.callback_query(F.data.startswith("trip_del_yes:"))
 async def cancel_trip(callback: CallbackQuery) -> None:
     with SessionLocal.begin() as session:
         trip = own_trip(session, callback.from_user.id, _id(callback))

@@ -38,6 +38,7 @@ button:disabled{opacity:.5}
 .btn.small{min-height:44px;padding:0 14px;font-size:14px}
 .row{display:flex;gap:10px}
 .row>.btn{flex:1;padding:0 10px}
+.row>.btn.plain{flex:auto;white-space:nowrap}
 .link{min-height:44px;margin:-12px 0;color:var(--muted);font-size:14px;text-decoration:underline;text-underline-offset:3px;white-space:nowrap}
 
 .sheet{position:relative;flex:none;max-height:62%;overflow-y:auto;background:#fff;border-radius:28px 28px 0 0;margin-top:-28px;padding:22px 20px var(--bottom);display:flex;flex-direction:column;gap:12px}
@@ -47,9 +48,14 @@ button:disabled{opacity:.5}
 .push{margin-top:auto;padding-top:8px;display:flex;flex-direction:column;gap:8px}
 
 .people{flex:none;display:flex;gap:10px;overflow-x:auto;margin:0 -20px;padding:0 20px}
-.person{flex:1 0 116px;min-height:80px;padding:12px;border-radius:18px;background:var(--paper);display:flex;flex-direction:column;justify-content:space-between;gap:6px}
-.person b{display:flex;justify-content:space-between;gap:8px;width:100%;font-size:17px;overflow-wrap:anywhere}
-.person span{font-size:13px;color:var(--muted)}
+.person{flex:1 0 136px;max-width:100%;min-height:80px;padding:12px;border-radius:18px;background:var(--paper);display:flex;flex-direction:column;justify-content:space-between;gap:6px}
+.person b{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;width:100%;font-size:17px;line-height:1.2;overflow-wrap:break-word}
+.person>span{display:flex;align-items:flex-end;justify-content:space-between;gap:8px;width:100%;font-size:13px;color:var(--muted)}
+.person svg{flex:none;color:var(--ink)}
+
+.news{flex:none;display:flex;align-items:center;gap:8px;padding:10px 4px 10px 16px;border-radius:18px;background:#FFC72C}
+.news p{flex:1;font-size:14px;font-weight:600}
+.news .icon{width:44px;height:44px}
 
 /* Карта */
 .map{position:relative;isolation:isolate;flex:1;min-height:180px;overflow:hidden;touch-action:none}
@@ -77,6 +83,8 @@ button:disabled{opacity:.5}
 .tabs{flex:none;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px;padding:4px;border-radius:27px;background:var(--paper)}
 .tabs button{min-height:46px;border-radius:23px;text-align:center;font-weight:700;font-size:15px}
 .tabs button[aria-pressed=true]{background:var(--ink);color:#fff}
+.tabs.off{opacity:.45}
+.terms{margin-bottom:10px}
 .switch{display:flex;align-items:center;gap:12px;width:100%;min-height:60px}
 .switch span{flex:1}
 .switch b{display:block;font-weight:600}
@@ -108,8 +116,10 @@ button:disabled{opacity:.5}
 .folk i{flex:none;padding:4px 10px;border-radius:6px;background:var(--ink);color:#fff;font:600 13px Onest,sans-serif}
 .folk.hot i{background:var(--red)}
 .two{flex:none;display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.two .btn{padding:0 10px}
 .two .btn:only-child{grid-column:1/-1}
-.drop{flex:none;align-self:center;min-height:44px;margin:-6px 0 -10px;color:#fff;font-size:14px;text-decoration:underline;text-underline-offset:3px}
+.on-red.small{font-size:14px;font-weight:600}
+.drop{flex:none;align-self:center;min-height:44px;margin:-6px 0 -10px;color:#fff;font-size:14px;font-weight:600;text-decoration:underline;text-underline-offset:3px}
 
 /* Формы */
 .field{display:block}
@@ -120,6 +130,8 @@ button:disabled{opacity:.5}
 .list{display:flex;flex-direction:column}
 .list button{display:flex;align-items:center;justify-content:space-between;gap:12px;width:100%;min-height:52px;border-top:1px solid var(--paper);font-weight:600}
 .list button:first-child{border-top:0}
+.more{display:flex;align-items:center;gap:6px}
+@media (max-width:360px){.dates .field input{padding:0 10px;font-size:15px}}
 
 /* Первый вход (Этап 16): один экран — одно действие */
 .hero{flex:none;display:flex;flex-direction:column;gap:14px;padding:32px 24px 0}

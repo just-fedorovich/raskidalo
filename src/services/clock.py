@@ -6,8 +6,17 @@ def utcnow() -> datetime:
     return datetime.now(timezone.utc).replace(tzinfo=None)
 
 
+def plural(n: int, one: str, few: str, many: str) -> str:
+    """«1 день», «2 дня», «5 дней»."""
+    if n % 10 == 1 and n % 100 != 11:
+        return f"{n} {one}"
+    if 2 <= n % 10 <= 4 and not 12 <= n % 100 <= 14:
+        return f"{n} {few}"
+    return f"{n} {many}"
+
+
 def time_ago(then: datetime) -> str:
-    """«только что», «5 мин назад», «3 ч назад», «вчера», «6 дн назад»."""
+    """«только что», «5 мин назад», «3 ч назад», «вчера», «6 дней назад», «2 месяца назад»."""
     minutes = int((utcnow() - then).total_seconds() // 60)
     if minutes < 1:
         return "только что"
@@ -17,4 +26,11 @@ def time_ago(then: datetime) -> str:
     if hours < 24:
         return f"{hours} ч назад"
     days = hours // 24
-    return "вчера" if days == 1 else f"{days} дн назад"
+    if days == 1:
+        return "вчера"
+    if days < 30:
+        return f"{plural(days, 'день', 'дня', 'дней')} назад"
+    if days < 365:
+        months = days // 30
+        return "месяц назад" if months == 1 else f"{plural(months, 'месяц', 'месяца', 'месяцев')} назад"
+    return "больше года назад"

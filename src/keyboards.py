@@ -21,8 +21,11 @@ def menu_row(*buttons: tuple[str, str]) -> list[InlineKeyboardButton]:
     return [InlineKeyboardButton(text=text, callback_data=data) for text, data in buttons]
 
 
-BACK_ROW = menu_row(("⬅️ В меню", "menu"))
+BACK = "⬅️ В меню"
+BACK_ROW = menu_row((BACK, "menu"))
+BACK_KB = InlineKeyboardMarkup(inline_keyboard=[BACK_ROW])
 FAQ_ROW = [InlineKeyboardButton(text="❓ Вопросы и ответы", callback_data="faq")]
+NEWS_ROW = [InlineKeyboardButton(text="🗞 Что нового", callback_data="news")]
 
 # Кнопка есть, только когда webapp включён (Этап 15).
 _WEBAPP_ROWS = (
@@ -68,7 +71,7 @@ ADD_KB = InlineKeyboardMarkup(
     ]
 )
 
-HELP_KB = InlineKeyboardMarkup(inline_keyboard=[FAQ_ROW, BACK_ROW])
+HELP_KB = InlineKeyboardMarkup(inline_keyboard=[NEWS_ROW, FAQ_ROW, BACK_ROW])
 
 # Под ответами: связь с человеком остаётся для тех, кому их не хватило.
 FAQ_KB = InlineKeyboardMarkup(

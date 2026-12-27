@@ -22,9 +22,16 @@ from src.db.models import City
 from src.handlers.menu import next_step
 from src.handlers.nearby import who_is_here
 from src.handlers.trips import trip_typed
-from src.keyboards import MAIN_MENU_KB, WELCOME_KB
+from src.keyboards import BACK, MAIN_MENU_KB, WELCOME_KB
 from src.services.analytics import track
-from src.services.cities import city_label, find_places, nearest_cities, search_cities
+from src.services.cities import (
+    city_label,
+    city_labels,
+    city_of_district,
+    find_places,
+    nearest_cities,
+    search_cities,
+)
 from src.services.clock import utcnow
 from src.services.locations import set_location
 from src.services.residence import prepare_move
@@ -48,19 +55,23 @@ SHARE_LOCATION_KB = ReplyKeyboardMarkup(
 )
 
 
+# То же для тех, у кого город уже есть: из вопроса можно выйти.
+CHANGE_CITY_KB = ReplyKeyboardMarkup(
+    keyboard=[*SHARE_LOCATION_KB.keyboard, [KeyboardButton(text=BACK)]],
+    resize_keyboard=True,
+    one_time_keyboard=True,
+    input_field_placeholder="Например, Хайфа",
+)
+
+
 class SetCity(StatesGroup):
     waiting_for_city = State()
 
 
 def _city_buttons(session, cities) -> list[list[InlineKeyboardButton]]:
     return [
-        [
-            InlineKeyboardButton(
-                text=city_label(session, city),
-                callback_data=f"pick_city:{city.id}",
-            )
-        ]
-        for city in cities
+        [InlineKeyboardButton(text=label, callback_data=f"pick_city:{city.id}")]
+        for city, label in zip(cities, city_labels(session, cities))
     ]
 
 
@@ -112,10 +123,9 @@ async def ask_city(callback: CallbackQuery, state: FSMContext) -> None:
         now = f"Сейчас у меня записано: {city_label(session, city)}.\n\n" if city else ""
     if callback.message is not None:
         await callback.message.answer(
-            f"{now}Где ты сейчас? Введи название города на любом языке — "
-            "например, «Хайфа» или «Haifa» — или нажми кнопку внизу, "
-            "чтобы отправить геопозицию (работает с телефона).",
-            reply_markup=SHARE_LOCATION_KB,
+            f"{now}Где ты сейчас? Напиши город, например «Хайфа» или «Haifa». "
+            "С телефона можно нажать кнопку внизу, и я предложу ближайшие города.",
+            reply_markup=CHANGE_CITY_KB if city else SHARE_LOCATION_KB,
         )
     await callback.answer()
 
@@ -131,11 +141,11 @@ async def location_shared(message: Message) -> None:
         buttons = _city_buttons(session, cities)
     if not buttons:
         await message.answer(
-            "Не нашёл город в 50 км от этой точки. Введи название текстом."
+            "Не нашёл город в 50 км от этой точки. Напиши название."
         )
         return
     await message.answer(
-        "Вот ближайшие города — выбери свой:",
+        "Вот ближайшие города, выбери свой:",
         reply_markup=InlineKeyboardMarkup(inline_keyboard=buttons),
     )
 
@@ -158,7 +168,7 @@ async def city_typed(message: Message, state: FSMContext) -> None:
         buttons = _city_buttons(session, cities)
     if not buttons:
         await message.answer(
-            "Не нашёл такого города. Попробуй написать иначе — "
+            "Не нашёл такого города. Попробуй написать иначе: "
             "по-русски или по-английски."
         )
         return
@@ -166,7 +176,7 @@ async def city_typed(message: Message, state: FSMContext) -> None:
         [InlineKeyboardButton(text="🔁 Поискать ещё", callback_data="set_city")]
     )
     await message.answer(
-        "Вот что я нашёл — выбери свой город:",
+        "Вот что я нашёл, выбери свой город:",
         reply_markup=InlineKeyboardMarkup(inline_keyboard=buttons),
     )
 
@@ -175,6 +185,8 @@ async def city_typed(message: Message, state: FSMContext) -> None:
 async def city_picked(callback: CallbackQuery, state: FSMContext) -> None:
     city_id = int((callback.data or "pick_city:0").split(":", 1)[1])
     with SessionLocal() as session:
+        # Кнопка из старого сообщения может вести на район.
+        city_id = city_of_district(session, city_id)
         city = session.get(City, city_id)
         country_code = city.country_code if city else None
     prepare_move(callback.from_user.id, country_code)

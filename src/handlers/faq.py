@@ -3,9 +3,11 @@
 from aiogram import F, Router
 from aiogram.types import CallbackQuery, LinkPreviewOptions, Message
 
+from src.handlers.menu import show_screen
 from src.keyboards import FAQ_KB
 
 router = Router()
+NO_PREVIEW = LinkPreviewOptions(is_disabled=True)
 
 # Что храним и где — как в docs/privacy.md: меняя политику, поправь и здесь.
 FAQ_TEXT = (
@@ -33,14 +35,11 @@ FAQ_TEXT = (
 
 
 async def send_faq(message: Message) -> None:
-    await message.answer(
-        FAQ_TEXT, reply_markup=FAQ_KB,
-        link_preview_options=LinkPreviewOptions(is_disabled=True),
-    )
+    """По ссылке ?start=faq."""
+    await message.answer(FAQ_TEXT, reply_markup=FAQ_KB, link_preview_options=NO_PREVIEW)
 
 
 @router.callback_query(F.data == "faq")
 async def show_faq(callback: CallbackQuery) -> None:
-    if callback.message is not None:
-        await send_faq(callback.message)
+    await show_screen(callback, FAQ_TEXT, FAQ_KB, NO_PREVIEW)
     await callback.answer()

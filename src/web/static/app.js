@@ -143,8 +143,32 @@
   };
   const invite = act(shareLink);
   const personCard = (p) => el('button', {class: 'person', 'aria-label': `Написать: ${p.name}`, onclick: () => write(p)},
-    el('b', {}, p.name, p.username && icon(TALK, 20)),
-    el('span', {}, p.ago ? `обновлено ${p.ago}` : 'город скрыт'));
+    el('b', {}, p.name),
+    el('span', {}, el('span', {}, p.ago ? `обновлено ${p.ago}` : 'город скрыт'), p.username && icon(TALK, 20)));
+
+  // --- Новинка: карточка над списком (ADR-50) ---
+
+  const CLOSE = 'M6 6l12 12M18 6L6 18';
+  let news = null; // {key, text}; приходит только при открытии карты
+  let reported = false;
+  /* Ответ не ждём: не дошло — карточка покажется ещё раз. */
+  const report = (done) => api('POST', 'news', {key: news.key, done}).catch(() => {});
+  const closeNews = () => { report(true); news = null; };
+  /* Что делает кнопка. Без записи здесь карточка только рассказывает.
+     ready: можно ли показывать на этом телефоне. */
+  const NEWS = {
+    hiding: {button: 'Открыть', ready: () => true, open: () => go(privacyScreen)},
+    shortcut: {button: 'Поставить', ready: () => canShortcut(), open: () => go(shortcutScreen)},
+  };
+  const newsCard = () => {
+    const action = news && NEWS[news.key];
+    if (!news || (action && !action.ready())) return null;
+    if (!reported) { reported = true; report(false); }
+    return el('div', {class: 'news'},
+      el('p', {}, news.text),
+      action && el('button', {class: 'btn small', onclick: () => { closeNews(); action.open(); }}, action.button),
+      el('button', {class: 'icon', 'aria-label': 'Закрыть', onclick: () => { closeNews(); draw(); }}, icon(CLOSE, 18)));
+  };
 
   // --- Главная ---
 
@@ -219,13 +243,12 @@
 
   const placeSheet = (pin) => {
     const people = pin.people.length > 0;
-    const old = pin.me && /(\d+) дн назад/.exec(home.ago || '');
     return [
       el('div', {class: 'title'},
         el('h2', {}, pin.name || pin.country),
         pin.me ? el('button', {class: 'link', onclick: () => go(cityScreen)}, 'ты здесь, сменить')
           : el('span', {class: 'muted'}, pin.id ? pin.country : 'город скрыт')),
-      old && Number(old[1]) >= 14 && el('div', {class: 'row'}, btn(`Отмечено ${home.ago}. Я всё ещё здесь`, 'paper small', act(async () => {
+      pin.me && home.stale && el('div', {class: 'row'}, btn(`Отмечено ${home.ago}. Я всё ещё здесь`, 'paper small', act(async () => {
         home = await api('POST', 'city/confirm', {city_id: home.city.id});
         buzz('success');
         toast('Отметил, город свежий');
@@ -248,10 +271,10 @@
     const box = el('div', {role: 'group', 'aria-label': 'Карта: где сейчас друзья'});
     const sheet = el('section', {class: 'sheet'});
     const fill = () => sheet.replaceChildren(...(
-      home.requests.length ? requestSheet(home.requests[0])
+      home.requests.length ? requestSheet(home.requests[0]) // заявка важнее новинки
         : !home.city ? citySheet()
-          : !home.friends ? emptySheet()
-            : placeSheet(pins[index])).filter(Boolean));
+          : home.friends ? [newsCard(), ...placeSheet(pins[index])] // без друзей важнее их позвать
+            : emptySheet()).filter(Boolean));
     fill();
     show([
       el('header', {class: 'top'}, el('h1', {}, headline(pins)),
@@ -323,7 +346,7 @@
       if (result === 'auto_mutual') { home = await api('GET', 'home'); goHome(); }
     });
     const form = el('form', {onsubmit: (e) => { e.preventDefault(); send(); }, class: 'push'},
-      el('label', {class: 'field'}, el('span', {}, 'или по имени в Telegram'), input),
+      el('label', {class: 'field'}, el('span', {}, 'если друг уже в боте, добавь по @username'), input),
       el('button', {class: 'btn', type: 'submit'}, 'Отправить заявку'));
     show([bar('Позвать друга'), el('section', {class: 'sheet fill'},
       el('h2', {}, 'Кого ещё раскидало?'),
@@ -341,7 +364,18 @@
   const canShortcut = () => shortcut === 'unknown' || shortcut === 'missed';
   const checkShortcut = () => {
     if (!home.shortcut || !can('8.0') || !(iphone || /^android/.test(tg.platform))) return;
-    tg.checkHomeScreenStatus((status) => { shortcut = status; });
+    tg.checkHomeScreenStatus((status) => {
+      shortcut = status;
+      if (news && news.key === 'shortcut' && status === 'added') closeNews(); // уже стоит
+      offerShortcut();
+    });
+  };
+  /* Ответ телефона приходит, когда карта уже открыта: дорисовываем карточку,
+     а по кнопке из чата (?go=shortcut) сразу открываем экран ярлыка. */
+  let wanted = new URLSearchParams(location.search).get('go') === 'shortcut';
+  const offerShortcut = () => {
+    if (!canShortcut() || stack.length !== 1 || stack[0][0] !== homeScreen) return;
+    if (wanted) { wanted = false; go(shortcutScreen); } else if (news) draw();
   };
 
   // --- Первый вход (Этап 16) ---
@@ -531,7 +565,7 @@
     el('h2', {}, 'Куда едешь'),
     el('div', {class: 'list'}, home.trips.map((t) => el('button', {
       onclick: act(async () => go(tripScreen, await api('GET', `trips/${t.id}`)))},
-    el('span', {}, t.city), el('span', {class: 'muted'}, t.dates)))),
+    el('span', {}, t.city), el('span', {class: 'muted more'}, t.dates, icon(NEXT, 18))))),
     el('div', {class: 'push'}, btn('Ещё одна поездка', 'red', () => go(newTripScreen))))]);
 
   const newTripScreen = () => {
@@ -563,7 +597,7 @@
       el('div', {class: 'dates'},
         el('label', {class: 'field'}, el('span', {}, 'туда'), first),
         el('label', {class: 'field'}, el('span', {}, 'обратно'), last)),
-      el('p', {class: 'muted'}, 'Поездку увидят только взаимные друзья и только в пределах твоей приватности.'),
+      el('p', {class: 'muted'}, 'Поездку увидят только взаимные друзья, и ровно столько, сколько ты показываешь в настройках.'),
       el('div', {class: 'push'}, btn('Кто там из своих?', 'red', create)))]);
   };
 
@@ -576,7 +610,7 @@
     const title = el('h1', {}, t.to);
     // Длинное слово не переносим: «Санкт-Петербург» должен влезть целиком.
     const longest = Math.max(...t.to.split(/[\s-]/).map((w) => w.length));
-    title.style.fontSize = `${Math.min(50, Math.floor(360 / longest))}px`;
+    title.style.fontSize = `${Math.min(50, Math.floor((root.clientWidth - 72) * 1.12 / longest))}px`;
     let people;
     if (t.people.length) {
       people = [el('h2', {}, 'Там будут свои'), t.people.map(folk)];
@@ -603,7 +637,7 @@
       if (!sure) { sure = true; drop.textContent = 'Точно отменить?'; return; }
       act(async () => {
         home = await api('DELETE', `trips/${t.id}`);
-        toast(t.told ? 'Отменил. Друзьям скажи сам, я не пишу' : 'Поездка отменена');
+        toast(t.told ? 'Поездка отменена. Друзьям я об этом не пишу, лучше скажи им лично' : 'Поездка отменена');
         goHome();
       })(event);
     }}, 'Отменить поездку');
@@ -621,7 +655,7 @@
             t.km != null && fact('ради своих', `${t.km.toLocaleString('ru-RU')} км`))),
         el('div', {class: 'tear', 'aria-hidden': 'true'}),
         el('div', {class: 'folks'}, people)),
-      t.hidden && el('p', {class: 'muted', style: 'color:#fff'}, 'Поездку сейчас никто не видит: так настроена приватность.'),
+      t.hidden && el('p', {class: 'on-red small'}, 'Поездку сейчас никто не видит: так стоит в настройках.'),
       el('div', {class: 'two'},
         (t.can_tell || t.told) && btn(t.told ? 'Уже сказал' : 'Сказать им', '', tell, {disabled: t.told}),
         btn('Переслать билет', 'white', share)),
@@ -632,12 +666,13 @@
 
   const privacyScreen = () => {
     const s = home.settings;
-    const set = (field, value) => act(async () => {
-      s[field] = value; // сразу, чтобы переключатель не залипал
+    const set = (field, value, shown = {[field]: value}) => act(async () => {
+      Object.assign(s, shown); // сразу, чтобы переключатель не залипал
       draw();
       buzz();
       try {
         Object.assign(s, await api('POST', 'settings', {[field]: value}));
+        if (stack[stack.length - 1][0] === privacyScreen) draw(); // срок невидимки знает только сервер
       } catch (error) {
         home = await api('GET', 'home').catch(() => home);
         draw();
@@ -649,22 +684,31 @@
       : hidden ? 'Друзья не видят, где ты'
         : s.see === 'country' ? `Друзья видят: ${home.city.country}, город скрыт`
           : `Друзья видят: ${home.city.name}, ${home.city.country}`;
-    const toggle = (field, title, hint) => el('button', {class: 'switch', role: 'switch', 'aria-checked': String(s[field]),
-      onclick: set(field, !s[field])},
+    const hide = (term) => set('hide', term, {invisible_mode: true, invisible_until: term === 'forever' ? null : '…'});
+    const toggle = (field, title, hint, onclick = set(field, !s[field])) => el('button', {class: 'switch', role: 'switch', 'aria-checked': String(s[field]),
+      onclick},
     el('span', {}, el('b', {}, title), el('small', {}, hint)), el('i'));
     const box = el('div', {role: 'img', 'aria-label': seen});
     const scroll = root.querySelector('.sheet.tall');
     const offset = scroll ? scroll.scrollTop : 0;
     const sheet = el('section', {class: 'sheet tall'},
       el('h1', {style: 'font-size:22px'}, 'Что видят друзья'),
-      el('div', {class: 'tabs'}, [['city', 'Город'], ['country', 'Страна'], ['none', 'Ничего']].map(([value, text]) =>
+      el('div', {class: `tabs ${s.invisible_mode ? 'off' : ''}`}, [['city', 'Город'], ['country', 'Страну'], ['none', 'Ничего']].map(([value, text]) =>
         el('button', {'aria-pressed': String(s.see === value), onclick: set('see', value)}, text))),
-      el('p', {class: 'muted'}, 'Точный адрес не видит никто. Мы его и сами не знаем.'),
+      el('p', {class: 'muted'}, s.invisible_mode ? 'Пока включена невидимка, друзья не видят ничего.' : 'Точный адрес не видит никто. Мы его и сами не знаем.'),
       el('div', {},
-        toggle('invisible_mode', 'Невидимка', 'вытащить булавку, пока не передумаешь'),
+        // Одно нажатие прячет на день, насовсем — второе: город чаще забывают открыть, чем скрыть.
+        toggle('invisible_mode', 'Невидимка', !s.invisible_mode ? 'вытащить булавку на день или дольше'
+          : s.invisible_until === '…' ? 'включаю…' : s.invisible_until ? `до ${s.invisible_until}, потом выключится сама` : 'пока не выключишь',
+        s.invisible_mode ? set('invisible_mode', false, {invisible_mode: false, invisible_until: null}) : hide('day')),
+        s.invisible_mode && el('div', {class: 'tabs terms', role: 'group', 'aria-label': 'На сколько спрятаться'},
+          el('button', {onclick: hide('day')}, 'На день'),
+          el('button', {onclick: hide('week')}, 'На неделю'),
+          el('button', {onclick: hide('forever'), 'aria-pressed': String(!s.invisible_until)}, 'Насовсем')),
         toggle('notify_nearby', 'Друг в моём городе', 'сообщать нам обоим'),
         toggle('ask_city', 'Спрашивать, где я', 'раз в месяц, без фанатизма'),
         toggle('findable', 'Меня можно найти', 'по @username и в контактах Telegram'),
+        toggle('send_news', 'Новости бота', 'изредка и без звука'),
         canShortcut() && el('button', {class: 'switch', onclick: () => go(shortcutScreen)},
           el('span', {}, el('b', {}, 'Ярлык на экран телефона'), el('small', {}, 'открывать карту, не заходя в чат')), icon(NEXT))));
     show([el('div', {class: 'preview'}, backButton(), el('div', {class: 'seen'}, seen), box), sheet]);
@@ -686,8 +730,10 @@
   const load = async () => {
     try {
       home = await api('GET', 'home?open=1');
+      news = home.news || null;
       checkShortcut();
       begin();
+      offerShortcut();
     } catch (error) {
       if (!(error instanceof Failure)) throw error;
       if (error.code === 'start') stop('Сначала нажми Start', 'Закрой карту и нажми Start в чате с ботом. Потом возвращайся.', 'Закрыть', () => tg.close());

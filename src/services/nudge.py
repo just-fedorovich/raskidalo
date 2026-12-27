@@ -28,7 +28,7 @@ SENT = "newcomer_nudge_sent"
 # о них это сообщение и напоминает.
 QUIET = timedelta(days=3)
 PUSHES = (
-    "nearby_notified", "city_check_sent", "trip_match_notified",
+    "nearby_notified", "city_check_sent", "city_fixed", "trip_match_notified",
     "trip_prompt_soon", "trip_prompt_arrival", "trip_prompt_return",
 )
 # Если из первых TRIAL получивших бота заблокируют TRIAL_BLOCKS, выключаемся.
@@ -69,16 +69,22 @@ def switched_off(session: Session) -> bool:
             AnalyticsEvent.event_type == SENT
         )
     ).all()
-    blocked = 0
-    for row in sorted(sent, key=lambda row: row.created_at_utc)[:TRIAL]:
-        blocked += any(
+    first = sorted(sent, key=lambda row: row.created_at_utc)[:TRIAL]
+    return blocked_after(session, first) >= TRIAL_BLOCKS
+
+
+def blocked_after(session: Session, sent: list) -> int:
+    """Сколько получивших заблокировали бота вскоре после сообщения."""
+    return sum(
+        any(
             row.created_at_utc <= event.created_at_utc <= row.created_at_utc + BLOCKED_WITHIN
             for event in _events(session, row.user_id_anon, "bot_blocked")
         )
-    return blocked >= TRIAL_BLOCKS
+        for row in sent
+    )
 
 
-def _pushed(session: Session, user_id: int, since: datetime) -> bool:
+def pushed(session: Session, user_id: int, since: datetime) -> bool:
     """Присылал ли бот что-то сам, не считая заявок в друзья."""
     if any(e.created_at_utc >= since for e in _events(session, anon_user_id(user_id), *PUSHES)):
         return True
@@ -119,7 +125,7 @@ def _due(session: Session, user: User, now: datetime) -> Nudge | None:
     blocks = _events(session, anon, "bot_blocked", "bot_unblocked")
     if blocks and blocks[-1].event_type == "bot_blocked":
         return None
-    if _pushed(session, user.telegram_id, now - QUIET):
+    if pushed(session, user.telegram_id, now - QUIET):
         return None
     requests = incoming_requests(session, user.telegram_id)
     if requests:

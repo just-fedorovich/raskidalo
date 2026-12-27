@@ -31,9 +31,9 @@ CIRCLE = 2
 
 # Это сделал бот или Telegram, а не сам человек.
 NOT_ACTIVITY = {
-    "nearby_notified", "city_check_sent", "trip_match_notified", "trip_prompt_soon",
+    "nearby_notified", "city_check_sent", "city_fixed", "trip_match_notified", "trip_prompt_soon",
     "trip_prompt_arrival", "trip_prompt_return", "bot_blocked", "bot_unblocked",
-    "newcomer_nudge_sent",
+    "newcomer_nudge_sent", "news_sent",
 }
 SAW = {"friend_lookup", "city_lookup", "friends_viewed"}
 

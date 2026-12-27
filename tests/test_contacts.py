@@ -345,7 +345,7 @@ class ContactsTest(unittest.IsolatedAsyncioTestCase):
             for m in self.tg.calls
             if isinstance(m, SendMessage)
             for row in m.reply_markup.inline_keyboard
-            for b in row
+            for b in row if b.url
         ]
         self.assertIn("startgroup=roll", urls[0])
         self.assertEqual(len(urls), 6)

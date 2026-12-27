@@ -10,6 +10,7 @@ from sqlalchemy import (
     ForeignKey,
     Integer,
     String,
+    false,
     true,
 )
 from sqlalchemy.orm import Mapped, mapped_column
@@ -94,10 +95,17 @@ class VisibilitySettings(Base):
     level: Mapped[str] = mapped_column(String(16), default="friends")
     granularity: Mapped[str] = mapped_column(String(16), default="country_city")
     invisible_mode: Mapped[bool] = mapped_column(Boolean, default=False)
+    # Срок невидимки. Пусто — пока человек сам не выключит.
+    invisible_until_utc: Mapped[datetime | None] = mapped_column(DateTime)
+    invisible_warned: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default=false()
+    )
     notify_nearby: Mapped[bool] = mapped_column(Boolean, default=True, server_default=true())
     ask_city: Mapped[bool] = mapped_column(Boolean, default=True, server_default=true())
     # Этап 14: находить по @username и в списке контактов Telegram.
     findable: Mapped[bool] = mapped_column(Boolean, default=True, server_default=true())
+    # Присылать редкие сообщения о новинках бота (ADR-50).
+    send_news: Mapped[bool] = mapped_column(Boolean, default=True, server_default=true())
 
 
 class RollMark(Base):

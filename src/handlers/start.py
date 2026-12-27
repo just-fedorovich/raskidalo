@@ -9,6 +9,7 @@ from src.handlers.faq import send_faq
 from src.handlers.invites import OPENED_LINES, notify_inviter
 from src.handlers.location import start_city_step
 from src.handlers.menu import WHAT_NEXT, next_step
+from src.handlers.news import with_news
 from src.handlers.rolls import show_roll
 from src.keyboards import MAIN_MENU_KB
 from src.services.analytics import track
@@ -96,6 +97,8 @@ async def cmd_start(
     else:
         if kb is MAIN_MENU_KB and step == WHAT_NEXT:
             step = "Едешь куда-то? Так и напиши: «лечу в Тбилиси 3–7 января»."
+            with SessionLocal.begin() as session:
+                step, kb = with_news(session, tg_user.id, step, kb)
         parts = [f"С возвращением! {city_line}", *opened, step]
         await message.answer("\n\n".join(parts), reply_markup=kb)
     if result is not None:
