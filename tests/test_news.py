@@ -78,6 +78,15 @@ class MenuLineTest(NewsCase):
         self.assertIn(self.item.title, self.sent(ME)[-1].text)
         self.assertNotIn("🆕", (await self.menu()).text)
 
+    async def test_tap_shows_the_news_from_the_line_even_if_it_is_old(self) -> None:
+        newer = [replace(self.item, key=f"n{i}", title=f"Новое {i}", line=None) for i in range(4)]
+        self.publish(*newer, self.item)
+        self.assertIn(self.item.line, (await self.menu()).text)
+        await self.tap(ME, "news")
+        shown = [m.text for m in self.tg.calls if self.item.title in (getattr(m, "text", None) or "")]
+        self.assertTrue(shown)
+        self.assertNotIn("🆕", (await self.menu()).text)
+
     async def test_not_news_for_those_who_came_later(self) -> None:
         self.publish(replace(self.item, at=utcnow() - timedelta(days=20)))
         self.assertNotIn("🆕", (await self.menu()).text)
