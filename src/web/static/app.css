@@ -65,6 +65,9 @@ button:disabled{opacity:.5}
 .named{display:flex;align-items:flex-end;gap:12px}
 .named .ava{margin-bottom:4px}
 .named .field{flex:1;min-width:0}
+.news{flex:none;display:flex;align-items:center;gap:8px;padding:10px 4px 10px 16px;border-radius:18px;background:#FFC72C}
+.news p{flex:1;font-size:14px;font-weight:600}
+.news .icon{width:44px;height:44px}
 
 /* Карта */
 .map{position:relative;isolation:isolate;flex:1;min-height:180px;overflow:hidden;touch-action:none}
@@ -97,6 +100,7 @@ button:disabled{opacity:.5}
 .tabs button{min-height:46px;border-radius:23px;text-align:center;font-weight:700;font-size:15px}
 .tabs button[aria-pressed=true]{background:var(--ink);color:#fff}
 .tabs.off{opacity:.45}
+.terms{margin-bottom:10px}
 .switch{display:flex;align-items:center;gap:12px;width:100%;min-height:60px}
 .switch span{flex:1}
 .switch b{display:block;font-weight:600}

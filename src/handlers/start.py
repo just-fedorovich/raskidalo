@@ -5,9 +5,11 @@ from aiogram.types import Message
 
 from src.db.base import SessionLocal
 from src.db.models import Location
+from src.handlers.faq import send_faq
 from src.handlers.invites import OPENED_LINES, notify_inviter
 from src.handlers.location import start_city_step
 from src.handlers.menu import WHAT_NEXT, next_step
+from src.handlers.news import with_news
 from src.handlers.rolls import show_roll
 from src.keyboards import MAIN_MENU_KB
 from src.services.analytics import track
@@ -47,6 +49,8 @@ async def cmd_start(
             token = ""  # метка поста, а не личная ссылка с таким же началом
         else:
             label = None
+        # «Задать вопрос» на сайте: метка src_site_faq или src_news_faq.
+        faq = label is not None and label.split("_")[-1] == "faq"
         if token:
             # Пользователь должен попасть в БД раньше заявки (FK).
             session.flush()
@@ -73,11 +77,14 @@ async def cmd_start(
             if is_new
             else "С возвращением! Осталось указать город."
         )
-        if roll:
-            # Список отметившихся — до вопроса, чтобы вопрос остался последним.
+        if roll or faq:
+            # Список или ответы — до вопроса, чтобы вопрос остался последним.
             if is_new:
                 await message.answer(hello)
-            await show_roll(message.bot, tg_user.id, roll, menu=False)
+            if roll:
+                await show_roll(message.bot, tg_user.id, roll, menu=False)
+            else:
+                await send_faq(message)
             await start_city_step(message, state)
         else:
             # Позвал друг: на картинке не «привет», а «тебя уже ждут».
@@ -85,9 +92,13 @@ async def cmd_start(
             await start_city_step(message, state, [hello, *opened], picture)
     elif roll:  # знакомому хватит списка отметившихся
         await show_roll(message.bot, tg_user.id, roll)
+    elif faq:
+        await send_faq(message)
     else:
         if kb is MAIN_MENU_KB and step == WHAT_NEXT:
             step = "Едешь куда-то? Так и напиши: «лечу в Тбилиси 3–7 января»."
+            with SessionLocal.begin() as session:
+                step, kb = with_news(session, tg_user.id, step, kb)
         parts = [f"С возвращением! {city_line}", *opened, step]
         await message.answer("\n\n".join(parts), reply_markup=kb)
     if result is not None:

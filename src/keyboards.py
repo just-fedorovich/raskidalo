@@ -33,7 +33,8 @@ HTML = {"parse_mode": "HTML", "link_preview_options": LinkPreviewOptions(is_disa
 BACK = "⬅️ В меню"
 BACK_ROW = menu_row((BACK, "menu"))
 BACK_KB = InlineKeyboardMarkup(inline_keyboard=[BACK_ROW])
-AUTHOR_ROW = [InlineKeyboardButton(text="💬 Написать автору", url=AUTHOR_URL)]
+FAQ_ROW = [InlineKeyboardButton(text="❓ Вопросы и ответы", callback_data="faq")]
+NEWS_ROW = [InlineKeyboardButton(text="🗞 Что нового", callback_data="news")]
 
 # Кнопка есть, только когда webapp включён (Этап 15).
 _WEBAPP_ROWS = (
@@ -79,4 +80,12 @@ ADD_KB = InlineKeyboardMarkup(
     ]
 )
 
-AUTHOR_KB = InlineKeyboardMarkup(inline_keyboard=[AUTHOR_ROW, BACK_ROW])
+HELP_KB = InlineKeyboardMarkup(inline_keyboard=[NEWS_ROW, FAQ_ROW, BACK_ROW])
+
+# Под ответами: связь с человеком остаётся для тех, кому их не хватило.
+FAQ_KB = InlineKeyboardMarkup(
+    inline_keyboard=[
+        [InlineKeyboardButton(text="✍️ Не нашёл ответа", url=AUTHOR_URL)],
+        BACK_ROW,
+    ]
+)

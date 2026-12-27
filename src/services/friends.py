@@ -82,6 +82,22 @@ def _people(session: Session, ids: list[int]) -> list[User]:
     return [user for user in users if user.deleted_at_utc is None]
 
 
+def linked_ids(session: Session, user_id: int) -> set[int]:
+    """Все, с кем уже есть дружба, заявка в любую сторону или запрет заявок."""
+    link_ids = session.scalars(
+        select(FriendLink.link_id).where(FriendLink.owner_id == user_id)
+    ).all()
+    if not link_ids:
+        return set()
+    return set(
+        session.scalars(
+            select(FriendLink.owner_id).where(
+                FriendLink.link_id.in_(link_ids), FriendLink.owner_id != user_id
+            )
+        )
+    )
+
+
 def friend_ids(session: Session, user_id: int) -> list[int]:
     ids = _other_ids(session, user_id, "mutual")
     _people(session, ids)
@@ -333,6 +349,12 @@ def incoming_before(session: Session, user_id: int, moment: datetime) -> list[in
     сразу после показа списка, получит ту же метку. Её принимать нельзя.
     """
     return _other_ids(session, user_id, "pending", "in", before=moment)
+
+
+def people(session: Session, ids: list[int]) -> list[User]:
+    """Живые пользователи из ids, в том же порядке."""
+    found = {user.telegram_id: user for user in _people(session, ids)}
+    return [found[i] for i in ids if i in found]
 
 
 def incoming_requests(session: Session, user_id: int) -> list[User]:

@@ -15,7 +15,7 @@ from src.db.models import City, Country, User
 from src.handlers.nearby import friend_line_html as friend_line
 from src.keyboards import HTML, BACK_KB, BACK_ROW, MAIN_MENU_KB
 from src.services.analytics import track
-from src.services.cities import city_label, search_cities
+from src.services.cities import city_label, city_labels, search_cities
 from src.services.names import name_for, name_link
 from src.services.trip_parse import format_dates
 from src.services.trips import visible_part, visible_trips_of
@@ -227,13 +227,8 @@ async def lookup_typed(message: Message, state: FSMContext) -> None:
             return
         if cities:
             buttons = [
-                [
-                    InlineKeyboardButton(
-                        text=city_label(session, city),
-                        callback_data=f"fic_city:{city.id}",
-                    )
-                ]
-                for city in cities
+                [InlineKeyboardButton(text=label, callback_data=f"fic_city:{city.id}")]
+                for city, label in zip(cities, city_labels(session, cities))
             ]
             await message.answer(
                 "Уточни, какой именно город:",

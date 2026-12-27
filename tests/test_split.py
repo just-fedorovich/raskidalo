@@ -205,10 +205,10 @@ class ButtonTest(SplitCase):
             c.execute(text("UPDATE alembic_version SET version_num = 'f1b6d94a7c02'"))
             for name in ("friend_links", "country_stays", "region_people", "roll_marks"):
                 c.execute(text(f"DROP TABLE {name}"))
-            for column in ("visibility_settings DROP COLUMN findable",
-                           "visibility_settings DROP COLUMN show_photo",
-                           "users DROP COLUMN last_name"):
-                c.execute(text(f"ALTER TABLE {column}"))
+            for column in ("findable", "show_photo", "invisible_until_utc", "invisible_warned",
+                           "send_news"):
+                c.execute(text(f"ALTER TABLE visibility_settings DROP COLUMN {column}"))
+            c.execute(text("ALTER TABLE users DROP COLUMN last_name"))
             c.execute(text(
                 "CREATE TABLE friendships (user_a_id BIGINT, user_b_id BIGINT, status VARCHAR(16),"
                 " created_at_utc TIMESTAMP, source VARCHAR(16), mutual_at_utc TIMESTAMP)"

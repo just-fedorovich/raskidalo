@@ -187,6 +187,30 @@
     el('b', {}, p.name),
     el('span', {}, el('span', {}, p.ago ? `обновлено ${p.ago}` : 'город скрыт'), p.username && icon(TALK, 20)));
 
+  // --- Новинка: карточка над списком (ADR-50) ---
+
+  const CLOSE = 'M6 6l12 12M18 6L6 18';
+  let news = null; // {key, text}; приходит только при открытии карты
+  let reported = false;
+  /* Ответ не ждём: не дошло — карточка покажется ещё раз. */
+  const report = (done) => api('POST', 'news', {key: news.key, done}).catch(() => {});
+  const closeNews = () => { report(true); news = null; };
+  /* Что делает кнопка. Без записи здесь карточка только рассказывает.
+     ready: можно ли показывать на этом телефоне. */
+  const NEWS = {
+    hiding: {button: 'Открыть', ready: () => true, open: () => go(privacyScreen)},
+    shortcut: {button: 'Поставить', ready: () => canShortcut(), open: () => go(shortcutScreen)},
+  };
+  const newsCard = () => {
+    const action = news && NEWS[news.key];
+    if (!news || (action && !action.ready())) return null;
+    if (!reported) { reported = true; report(false); }
+    return el('div', {class: 'news'},
+      el('p', {}, news.text),
+      action && el('button', {class: 'btn small', onclick: () => { closeNews(); action.open(); }}, action.button),
+      el('button', {class: 'icon', 'aria-label': 'Закрыть', onclick: () => { closeNews(); draw(); }}, icon(CLOSE, 18)));
+  };
+
   // --- Главная ---
 
   let picked = null; // ключ выбранной булавки, живёт между перерисовками
@@ -310,10 +334,10 @@
     const box = el('div', {role: 'group', 'aria-label': 'Карта: где сейчас друзья'});
     const sheet = el('section', {class: 'sheet'});
     const fill = () => sheet.replaceChildren(...(
-      home.requests.length ? requestSheet(home.requests[0])
+      home.requests.length ? requestSheet(home.requests[0]) // заявка важнее новинки
         : !home.city ? citySheet()
-          : !home.friends ? emptySheet()
-            : placeSheet(pins[index])).filter(Boolean));
+          : home.friends ? [newsCard(), ...placeSheet(pins[index])] // без друзей важнее их позвать
+            : emptySheet()).filter(Boolean));
     fill();
     show([
       el('header', {class: 'top'}, el('h1', {}, headline(pins)),
@@ -403,7 +427,18 @@
   const canShortcut = () => shortcut === 'unknown' || shortcut === 'missed';
   const checkShortcut = () => {
     if (!home.shortcut || !can('8.0') || !(iphone || /^android/.test(tg.platform))) return;
-    tg.checkHomeScreenStatus((status) => { shortcut = status; });
+    tg.checkHomeScreenStatus((status) => {
+      shortcut = status;
+      if (news && news.key === 'shortcut' && status === 'added') closeNews(); // уже стоит
+      offerShortcut();
+    });
+  };
+  /* Ответ телефона приходит, когда карта уже открыта: дорисовываем карточку,
+     а по кнопке из чата (?go=shortcut) сразу открываем экран ярлыка. */
+  let wanted = new URLSearchParams(location.search).get('go') === 'shortcut';
+  const offerShortcut = () => {
+    if (!canShortcut() || stack.length !== 1 || stack[0][0] !== homeScreen) return;
+    if (wanted) { wanted = false; go(shortcutScreen); } else if (news) draw();
   };
 
   // --- Первый вход (Этап 16) ---
@@ -694,12 +729,13 @@
 
   const privacyScreen = () => {
     const s = home.settings;
-    const set = (field, value) => act(async () => {
-      s[field] = value; // сразу, чтобы переключатель не залипал
+    const set = (field, value, shown = {[field]: value}) => act(async () => {
+      Object.assign(s, shown); // сразу, чтобы переключатель не залипал
       draw();
       buzz();
       try {
         Object.assign(s, await api('POST', 'settings', {[field]: value}));
+        if (stack[stack.length - 1][0] === privacyScreen) draw(); // срок невидимки знает только сервер
       } catch (error) {
         home = await api('GET', 'home').catch(() => home);
         draw();
@@ -711,8 +747,9 @@
       : hidden ? 'Друзья не видят, где ты'
         : s.see === 'country' ? `Друзья видят: ${home.city.country}, город скрыт`
           : `Друзья видят: ${home.city.name}, ${home.city.country}`;
-    const toggle = (field, title, hint) => el('button', {class: 'switch', role: 'switch', 'aria-checked': String(s[field]),
-      onclick: set(field, !s[field])},
+    const hide = (term) => set('hide', term, {invisible_mode: true, invisible_until: term === 'forever' ? null : '…'});
+    const toggle = (field, title, hint, onclick = set(field, !s[field])) => el('button', {class: 'switch', role: 'switch', 'aria-checked': String(s[field]),
+      onclick},
     el('span', {}, el('b', {}, title), el('small', {}, hint)), el('i'));
     const box = el('div', {role: 'img', 'aria-label': seen});
     const scroll = root.querySelector('.sheet.tall');
@@ -723,11 +760,19 @@
         el('button', {'aria-pressed': String(s.see === value), onclick: set('see', value)}, text))),
       el('p', {class: 'muted'}, s.invisible_mode ? 'Пока включена невидимка, друзья не видят ничего.' : 'Точный адрес не видит никто. Мы его и сами не знаем.'),
       el('div', {},
-        toggle('invisible_mode', 'Невидимка', 'вытащить булавку, пока не передумаешь'),
+        // Одно нажатие прячет на день, насовсем — второе: город чаще забывают открыть, чем скрыть.
+        toggle('invisible_mode', 'Невидимка', !s.invisible_mode ? 'вытащить булавку на день или дольше'
+          : s.invisible_until === '…' ? 'включаю…' : s.invisible_until ? `до ${s.invisible_until}, потом выключится сама` : 'пока не выключишь',
+        s.invisible_mode ? set('invisible_mode', false, {invisible_mode: false, invisible_until: null}) : hide('day')),
+        s.invisible_mode && el('div', {class: 'tabs terms', role: 'group', 'aria-label': 'На сколько спрятаться'},
+          el('button', {onclick: hide('day')}, 'На день'),
+          el('button', {onclick: hide('week')}, 'На неделю'),
+          el('button', {onclick: hide('forever'), 'aria-pressed': String(!s.invisible_until)}, 'Насовсем')),
         toggle('notify_nearby', 'Друг в моём городе', 'сообщать нам обоим'),
         toggle('ask_city', 'Спрашивать, где я', 'раз в месяц, без фанатизма'),
         toggle('findable', 'Меня можно найти', 'по @username и в контактах Telegram'),
         toggle('show_photo', 'Показывать моё фото', 'своим и тем, кому шлёшь заявку'),
+        toggle('send_news', 'Новости бота', 'изредка и без звука'),
         canShortcut() && el('button', {class: 'switch', onclick: () => go(shortcutScreen)},
           el('span', {}, el('b', {}, 'Ярлык на экран телефона'), el('small', {}, 'открывать карту, не заходя в чат')), icon(NEXT))));
     show([el('div', {class: 'preview'}, backButton(), el('div', {class: 'seen'}, seen), box), sheet]);
@@ -749,8 +794,10 @@
   const load = async () => {
     try {
       home = await api('GET', 'home?open=1');
+      news = home.news || null;
       checkShortcut();
       begin();
+      offerShortcut();
     } catch (error) {
       if (!(error instanceof Failure)) throw error;
       if (error.code === 'start') stop('Сначала нажми Start', 'Закрой карту и нажми Start в чате с ботом. Потом возвращайся.', 'Закрыть', () => tg.close());

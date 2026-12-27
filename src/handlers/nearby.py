@@ -87,6 +87,19 @@ def check_message(session: Session, city: City) -> tuple[str, InlineKeyboardMark
     return text, kb
 
 
+def district_message(
+    session: Session, district: City, city: City
+) -> tuple[str, InlineKeyboardMarkup]:
+    """Город исправил сам бот (ADR-47): человек должен об этом знать."""
+    text = (
+        f"🛠 Исправил твой город: теперь это {city_label(session, city)}.\n\n"
+        f"Раньше было записано «{district.name_ru}». Это район, а я по ошибке "
+        "считал его отдельным городом. Если ты сейчас в другом месте, "
+        "нажми «📍 Мой город»."
+    )
+    return text, MAIN_MENU_KB
+
+
 def who_is_here(session: Session, user_id: int, city: City) -> str | None:
     """Кто из друзей рядом — сразу после выбора или подтверждения города."""
     views = friends_in_city(session, user_id, city)

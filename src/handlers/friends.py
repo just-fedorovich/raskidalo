@@ -341,7 +341,12 @@ def _friends_screen(me: int, opened: bool = True) -> tuple[str, InlineKeyboardMa
 @router.callback_query(F.data == "my_friends")
 async def my_friends(callback: CallbackQuery, state: FSMContext) -> None:
     await state.clear()
-    await show_screen(callback, *_friends_screen(callback.from_user.id), **HTML)
+    me = callback.from_user.id
+    await show_screen(callback, *_friends_screen(me), **HTML)
+    if callback.message is not None:
+        from src.handlers.hints import show_hint  # hints сам берёт отсюда заявки
+
+        await show_hint(callback.bot, me)
     await callback.answer()
 
 

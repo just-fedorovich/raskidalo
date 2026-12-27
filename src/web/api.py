@@ -29,9 +29,11 @@ from src.handlers.menu import next_step
 from src.handlers.trips import PROBLEMS, TELL_REFUSALS, clean_ticket, take_announcement
 from src.jobs import notify
 from src.keyboards import is_author
+from src.services import news
 from src.services.analytics import track
 from src.services.cities import (
     city_label,
+    city_labels,
     country_point,
     distance_between,
     suggest_cities,
@@ -47,6 +49,7 @@ from src.services.friends import (
     outgoing_count,
     set_alias,
 )
+from src.services.hiding import TERMS, hide, unhide, until_label
 from src.services.invites import get_or_create_token
 from src.services.locations import confirm_location, set_location
 from src.services.metrics import collect, live
@@ -76,7 +79,9 @@ BOT = web.AppKey("bot", Bot)
 STORAGE = web.AppKey("storage", BaseStorage)
 
 STALE = timedelta(days=14)
-SWITCHES = ("invisible_mode", "notify_nearby", "ask_city", "findable", "show_photo")
+SWITCHES = (
+    "invisible_mode", "notify_nearby", "ask_city", "findable", "show_photo", "send_news",
+)
 MAX_PHOTOS = 12  # за один запрос; остальные страница спросит следующим
 
 
@@ -177,6 +182,7 @@ def _settings(session: Session, user_id: int) -> dict:
     return {
         "see": get_see(settings),
         **{field: getattr(settings, field) for field in SWITCHES},
+        "invisible_until": until_label(session, settings),
     }
 
 
@@ -239,9 +245,23 @@ async def home(request: web.Request) -> web.Response:
         data = _home(session, user_id)
         if request.query.get("open"):
             track(session, "webapp_opened", user_id, {"found": len(data["pins"])})
+            item = news.current(session, user_id)
+            data["news"] = {"key": item.key, "text": item.line} if item else None
     if request.query.get("open"):
         data["shortcut"] = await _has_main_app(request.app[BOT])
     return web.json_response(data)
+
+
+@routes.post("/api/news")
+async def news_seen(request: web.Request) -> web.Response:
+    """Карточку о новинке показали или закрыли. Карта сама знает, можно ли её показать."""
+    body = await _body(request)
+    key, done = body.get("key"), body.get("done")
+    if key not in {n.key for n in news.NEWS if n.line} or not isinstance(done, bool):
+        raise BAD
+    with SessionLocal.begin() as session:
+        (news.mark_opened if done else news.mark_shown)(session, request["user"].id, key)
+    return web.json_response({})
 
 
 # --- Статистика, только для автора (Этап 17) ---
@@ -293,7 +313,12 @@ async def find_cities(request: web.Request) -> web.Response:
         raise BAD
     with SessionLocal() as session:
         found = suggest_cities(session, query[:64])
-        return web.json_response({"cities": [_city(session, c) for c in found]})
+        cities = []
+        for city, label in zip(found, city_labels(session, found)):
+            # Подпись «название, область, страна»: всё после названия — мелким.
+            place = label.removeprefix(f"{city.name_ru}, ")
+            cities.append(_city(session, city) | {"country": place})
+        return web.json_response({"cities": cities})
 
 
 @routes.post("/api/city")
@@ -347,6 +372,12 @@ async def change_settings(request: web.Request) -> web.Response:
         if field == "see" and isinstance(value, str) and value in SEE:
             set_see(settings, value)
             field = "granularity"
+        elif field == "hide" and isinstance(value, str) and value in TERMS:
+            hide(session, settings, value)
+            field = "invisible_mode"
+        elif field == "invisible_mode" and isinstance(value, bool):
+            # True присылает только страница, открытая до обновления.
+            hide(session, settings, "forever") if value else unhide(settings)
         elif field in SWITCHES and isinstance(value, bool):
             setattr(settings, field, value)
         else:

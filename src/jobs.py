@@ -19,11 +19,16 @@ from aiogram.types import InlineKeyboardMarkup
 
 from src.db import split
 from src.db.base import SessionLocal
-from src.handlers.nearby import arrival_message, check_message
+from src.handlers.hint_view import request_nudge, roll_nudge
+from src.handlers.nearby import arrival_message, check_message, district_message
+from src.handlers.news import letter_kb
+from src.handlers.settings import hiding_ends_message
 from src.handlers.trips import coming_message, match_message, prompt_message
 from src.services.analytics import track
 from src.services.backup import backup_if_due
 from src.services.clock import utcnow
+from src.services.hiding import end_hiding, take_warnings
+from src.services.locations import leave_district, people_in_districts
 from src.services.nearby import (
     LOUD_HOURS,
     local_hour,
@@ -31,6 +36,8 @@ from src.services.nearby import (
     take_city_checks,
     wants_nearby,
 )
+from src.services.news import take_letters
+from src.services.nudge import take_nudges
 from src.services.photos import purge_photos
 from src.services.residence import daily
 from src.services.rolls import purge_old
@@ -91,6 +98,29 @@ async def announce_arrivals(bot: Bot) -> None:
             _track(user_id, "nearby_notified")
 
 
+_districts_fixed = False
+
+
+async def fix_districts(bot: Bot) -> None:
+    """Один раз после запуска: «Кунцево» → Москва, и сказать об этом (ADR-47)."""
+    global _districts_fixed
+    if _districts_fixed or split.suspended():
+        return
+    with SessionLocal() as session:
+        people = people_in_districts(session)
+    for user_id in people:
+        # По одному: после сбоя сообщение получат все, кого ещё не исправили.
+        with SessionLocal.begin() as session:
+            changed = leave_district(session, user_id)
+            if changed is None:
+                continue
+            text, kb = district_message(session, *changed)
+            silent = local_hour(changed[1]) not in LOUD_HOURS
+        if await notify(bot, user_id, text, kb, silent):
+            _track(user_id, "city_fixed")
+    _districts_fixed = True
+
+
 async def ask_cities(bot: Bot) -> None:
     """«Ты всё ещё в X?»"""
     with SessionLocal.begin() as session:
@@ -144,6 +174,37 @@ async def remind_trips(bot: Bot) -> None:
             _track(user_id, f"trip_prompt_{kind}")
 
 
+async def nudge_newcomers(bot: Bot) -> None:
+    """Одно тихое сообщение тому, кто пришёл вчера и кого кто-то ждёт (ADR-46)."""
+    with SessionLocal.begin() as session:
+        outgoing = [
+            (n.user_id, *(request_nudge if n.kind == "request" else roll_nudge)(n.people))
+            for n in take_nudges(session)
+        ]
+    for user_id, text, kb in outgoing:
+        await notify(bot, user_id, text, kb, silent=True)
+
+
+async def end_hidings(bot: Bot) -> None:
+    """Невидимка на время: сначала предупредить, потом выключить."""
+    with SessionLocal.begin() as session:
+        end_hiding(session)
+        outgoing = [
+            (user_id, *hiding_ends_message(until, see))
+            for user_id, until, see in take_warnings(session)
+        ]
+    for user_id, text, kb in outgoing:
+        await notify(bot, user_id, text, kb)
+
+
+async def tell_news(bot: Bot) -> None:
+    """Редкое тихое сообщение тем, кто давно не заходил (ADR-50)."""
+    with SessionLocal.begin() as session:
+        outgoing = [(x.user_id, x.text, letter_kb(x.has_friends)) for x in take_letters(session)]
+    for user_id, text, kb in outgoing:
+        await notify(bot, user_id, text, kb, silent=True)
+
+
 async def backup_database(bot: Bot) -> None:
     """Раз в сутки — копия базы в хранилище Railway (ADR-22)."""
     # В потоке: выгрузка не должна задерживать ответы бота.
@@ -177,10 +238,14 @@ async def keep_regions(bot: Bot) -> None:
 # keep_regions первым: после сбоя остальным нужна уже проверенная база.
 JOBS = [
     keep_regions,
+    fix_districts,  # раньше остальных: они называют город человека
+    end_hidings,
     announce_arrivals,
     ask_cities,
     announce_matches,
     remind_trips,
+    nudge_newcomers,
+    tell_news,
     forget_rolls,
     forget_photos,
     backup_database,

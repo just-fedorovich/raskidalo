@@ -8,6 +8,8 @@ import unittest
 from io import BytesIO
 from datetime import date, timedelta
 from unittest.mock import AsyncMock, patch
+from datetime import date, datetime, timedelta
+from unittest.mock import patch
 from urllib.parse import urlencode
 
 # Первым: этот модуль подменяет DATABASE_URL до импорта src.
@@ -44,6 +46,7 @@ from src.db.models import City, Country, FriendLink, Location, Trip, User, Visib
 from src.handlers.location import SetCity
 from src.services import cities, photos
 from src.services.account import delete_account
+from src.services import cities, news
 from src.services.clock import utcnow
 from src.services.friends import add_link, aliases, get_friendship
 from src.web import server
@@ -286,7 +289,12 @@ class WebappTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(saved["see"], "country")
         saved = await self.call("POST", "/api/settings", invisible_mode=True)
         self.assertTrue(saved["invisible_mode"])
-        for bad in ({"see": "all"}, {"see": []}, {"level": "none"}, {"user_id": 2},
+        self.assertIsNone(saved["invisible_until"])
+        saved = await self.call("POST", "/api/settings", hide="week")
+        self.assertRegex(saved["invisible_until"], r"^\d+ \w+, \d\d:\d\d$")
+        saved = await self.call("POST", "/api/settings", invisible_mode=False)
+        self.assertEqual((saved["invisible_mode"], saved["invisible_until"]), (False, None))
+        for bad in ({"see": "all"}, {"hide": "year"}, {"hide": []}, {"see": []}, {"level": "none"}, {"user_id": 2},
                     {"ask_city": 1}, {"ask_city": True, "findable": False}, {}):
             with self.subTest(bad):
                 await self.call("POST", "/api/settings", status=400, **bad)
@@ -488,6 +496,20 @@ class WebappTest(unittest.IsolatedAsyncioTestCase):
             answer = await self.call("GET", "/api/home", status=500)
         self.assertNotIn("секрет", answer["text"])
         sentry.assert_called_once()
+
+    async def test_news_card(self) -> None:
+        """Новинку отдаём при открытии карты, пока её не закрыли (ADR-50)."""
+        with SessionLocal.begin() as s:
+            s.get(User, ANYA).created_at_utc = datetime(2026, 1, 1)
+        self.assertNotIn("news", await self.call("GET", "/api/home"))
+        first, *older = [n.key for n in news.NEWS if n.line]
+        self.assertEqual((await self.call("GET", "/api/home?open=1"))["news"]["key"], first)
+        await self.call("POST", "/api/news", key=first, done=False)
+        self.assertTrue((await self.call("GET", "/api/home?open=1"))["news"])
+        for key in (first, *older):
+            await self.call("POST", "/api/news", key=key, done=True)
+        self.assertIsNone((await self.call("GET", "/api/home?open=1"))["news"])
+        await self.call("POST", "/api/news", status=400, key="чужое", done=True)
 
     async def test_switch(self) -> None:
         """Без WEBAPP_URL нет ни сервера, ни кнопки; выключение убирает кнопку."""

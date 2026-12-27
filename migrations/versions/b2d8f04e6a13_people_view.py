@@ -1,7 +1,7 @@
 """фамилия, своё имя для друга и показ фото
 
 Revision ID: b2d8f04e6a13
-Revises: a9e3d71c5f40
+Revises: d8b4e2f6a135
 """
 from typing import Sequence, Union
 
@@ -9,7 +9,7 @@ from alembic import op
 import sqlalchemy as sa
 
 revision: str = "b2d8f04e6a13"
-down_revision: Union[str, Sequence[str], None] = "a9e3d71c5f40"
+down_revision: Union[str, Sequence[str], None] = "d8b4e2f6a135"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 
