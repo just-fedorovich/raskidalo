@@ -2,10 +2,14 @@
 
 import csv
 import unittest
+from importlib.util import module_from_spec, spec_from_file_location
+from pathlib import Path
 
 # Первым: этот модуль подменяет DATABASE_URL до импорта src.
 from tests import test_return_loop  # noqa: F401  # isort: skip
 
+from alembic.migration import MigrationContext
+from alembic.operations import Operations
 from sqlalchemy import create_engine
 from sqlalchemy.orm import Session
 
@@ -139,6 +143,27 @@ class CitiesTest(unittest.TestCase):
             delimiter="\t",
         )
         self.assertEqual(build(list(rows)), {3: 1})
+
+
+class SmallCitiesMigrationTest(unittest.TestCase):
+    def test_adds_ruza_and_keeps_what_is_there(self) -> None:
+        path = Path(__file__).resolve().parents[1] / "migrations/versions"
+        spec = spec_from_file_location("small", path / "c7e1a5b90d24_small_cities.py")
+        migration = module_from_spec(spec)
+        spec.loader.exec_module(migration)
+        engine = create_engine("sqlite://")
+        self.addCleanup(engine.dispose)
+        Base.metadata.create_all(engine, tables=[Country.__table__, City.__table__])
+        ruza = 500303
+        with Session(engine) as s:
+            s.add(Country(code="RU", name_ru="Россия", name_en="Russia"))
+            s.commit()
+        for _ in range(2):  # повторный запуск ничего не ломает
+            with engine.begin() as c, Operations.context(MigrationContext.configure(c)):
+                migration.upgrade()
+        with Session(engine) as s:
+            self.assertEqual(s.get(City, ruza).name_ru, "Руза")
+            self.assertEqual({c.country_code for c in s.query(City)}, {"RU"})
 
 
 if __name__ == "__main__":

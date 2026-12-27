@@ -20,7 +20,7 @@ from src.db import split
 from src.db.base import SessionLocal
 from src.db.models import City, Country
 
-CITIES_URL = "https://download.geonames.org/export/dump/cities15000.zip"
+CITIES_URL = "https://download.geonames.org/export/dump/cities5000.zip"
 COUNTRIES_URL = "https://download.geonames.org/export/dump/countryInfo.txt"
 ALT_NAMES_URL = "https://download.geonames.org/export/dump/alternateNamesV2.zip"
 
@@ -91,11 +91,11 @@ def load_countries(session) -> set[str]:
 
 
 def read_cities(country_codes: set[str], existing: set[int]) -> dict[int, tuple]:
-    """cities15000: id -> (страна, name_en, name_local, широта, долгота, таймзона)."""
+    """cities5000: id -> (страна, name_en, name_local, широта, долгота, таймзона)."""
     path = _download_to_temp(CITIES_URL)
     csv.field_size_limit(min(sys.maxsize, 10_000_000))
     cities: dict[int, tuple] = {}
-    with zipfile.ZipFile(path) as z, z.open("cities15000.txt") as f:
+    with zipfile.ZipFile(path) as z, z.open("cities5000.txt") as f:
         reader = csv.reader(
             io.TextIOWrapper(f, encoding="utf-8"),
             delimiter="\t",

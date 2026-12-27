@@ -1,8 +1,8 @@
 """Собирает src/data/city_districts.csv: район -> его город (id GeoNames).
 
 Запуск из корня репозитория:
-    python -m scripts.build_city_districts путь/к/cities15000.txt
-Файл cities15000.txt лежит в cities15000.zip на download.geonames.org.
+    python -m scripts.build_city_districts путь/к/cities5000.txt
+Файл cities5000.txt лежит в cities5000.zip на download.geonames.org.
 
 В справочнике GeoNames районы больших городов записаны как отдельные места:
 Кунцево и Сетунь рядом с Москвой, Митте рядом с Берлином. Для бота это не
