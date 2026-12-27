@@ -33,6 +33,7 @@ CIRCLE = 2
 NOT_ACTIVITY = {
     "nearby_notified", "city_check_sent", "trip_match_notified", "trip_prompt_soon",
     "trip_prompt_arrival", "trip_prompt_return", "bot_blocked", "bot_unblocked",
+    "newcomer_nudge_sent",
 }
 SAW = {"friend_lookup", "city_lookup", "friends_viewed"}
 

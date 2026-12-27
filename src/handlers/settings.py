@@ -2,7 +2,7 @@
 from aiogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup
 
 from src.db.base import SessionLocal
-from src.keyboards import AUTHOR_ROW, BACK_ROW, MAIN_MENU_KB, STATS_ROWS, is_author
+from src.keyboards import BACK_ROW, FAQ_ROW, MAIN_MENU_KB, STATS_ROWS, is_author
 from src.services.analytics import track
 from src.services.settings import get_see, get_settings, set_see
 
@@ -36,7 +36,7 @@ def _menu(settings, user) -> tuple[str, InlineKeyboardMarkup]:
         inline_keyboard=[
             *([InlineKeyboardButton(text=t, callback_data=d)] for t, d in rows),
             *(STATS_ROWS if is_author(user) else []),
-            AUTHOR_ROW,
+            FAQ_ROW,
             BACK_ROW,
         ]
     )

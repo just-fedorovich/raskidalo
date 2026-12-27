@@ -7,7 +7,9 @@ from aiogram.types import BotCommand, BotCommandScopeAllPrivateChats
 from src.config.settings import BOT_TOKEN, ENV, SENTRY_DSN
 from src.db.split import start_regions
 from src.handlers.account import router as account_router
+from src.handlers.faq import router as faq_router
 from src.handlers.friends import router as friends_router
+from src.handlers.hints import router as hints_router
 from src.handlers.invites import router as invites_router
 from src.handlers.menu import router as menu_router
 from src.handlers.nearby import router as nearby_router
@@ -103,6 +105,8 @@ async def main() -> None:
     dp.include_router(friends_router)
     dp.include_router(invites_router)
     dp.include_router(rolls_router)
+    dp.include_router(hints_router)
+    dp.include_router(faq_router)
     dp.include_router(viewing_router)
     dp.include_router(nearby_router)
     dp.include_router(settings_router)

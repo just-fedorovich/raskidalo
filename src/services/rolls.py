@@ -93,6 +93,44 @@ def others(session: Session, key: str, user_id: int) -> list[User]:
     return [row.User for row in rows]
 
 
+def hidden_key(user_id: int, other_id: int) -> str:
+    """Отметка «подсказку про этого человека скрыли» (ADR-46).
+
+    Лежит в roll_marks под ключом с «!», какого у чатов не бывает. Вместо id
+    там хеш. Живёт столько же, сколько отметки, и стирается вместе с ними.
+    """
+    return f"!{_code(f'hide:{user_id}:{other_id}')[:CODE_LENGTH - 1]}"
+
+
+def neighbours(session: Session, user_id: int) -> list[int]:
+    """Кто отметился в тех же чатах, что и user_id, свежие сверху."""
+    mine = session.scalars(
+        select(RollMark.chat_key).where(RollMark.user_id == user_id, _fresh())
+    ).all()
+    keys = [key for key in mine if not key.startswith("!")]
+    if not keys:
+        return []
+    rows = session.execute(
+        select(RollMark.user_id, RollMark.created_at_utc).where(
+            RollMark.chat_key.in_(keys), RollMark.user_id != user_id, _fresh()
+        )
+    ).all()
+    rows.sort(key=lambda row: row.created_at_utc, reverse=True)
+    return list(dict.fromkeys(row.user_id for row in rows))
+
+
+def hidden_keys(session: Session, user_id: int) -> set[str]:
+    keys = session.scalars(
+        select(RollMark.chat_key).where(RollMark.user_id == user_id, _fresh())
+    ).all()
+    return {key for key in keys if key.startswith("!")}
+
+
+def hide(session: Session, user_id: int, other_ids: list[int]) -> None:
+    for other_id in other_ids:
+        mark(session, hidden_key(user_id, other_id), user_id)
+
+
 def move_chat(session: Session, old_chat_id: int, new_chat_id: int) -> None:
     """Группа стала супергруппой: у неё новый id."""
     old, new = chat_key(old_chat_id), chat_key(new_chat_id)
