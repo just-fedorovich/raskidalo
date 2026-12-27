@@ -6,7 +6,7 @@ from aiogram.types import CallbackQuery
 
 from src.db.base import SessionLocal
 from src.db.models import User
-from src.handlers.friends import _display, request_people
+from src.handlers.friends import _label, request_people
 from src.handlers.hint_view import hint_message
 from src.handlers.rolls import VIA
 from src.services import hints, rolls
@@ -44,7 +44,7 @@ async def add_from_hint(callback: CallbackQuery) -> None:
             and target.deleted_at_utc is None
             and target_id in rolls.neighbours(session, me)
         )
-        name = _display(target.first_name, target.username) if allowed else ""
+        name = _label(target) if allowed else ""
     if not allowed:
         await callback.answer("Отметка устарела. Нажми «Я тут» в чате ещё раз.", show_alert=True)
         return

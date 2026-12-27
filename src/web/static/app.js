@@ -198,6 +198,7 @@
   /* Что делает кнопка. Без записи здесь карточка только рассказывает.
      ready: можно ли показывать на этом телефоне. */
   const NEWS = {
+    people: {button: 'Открыть', ready: () => true, open: () => go(privacyScreen)},
     hiding: {button: 'Открыть', ready: () => true, open: () => go(privacyScreen)},
     shortcut: {button: 'Поставить', ready: () => canShortcut(), open: () => go(shortcutScreen)},
   };

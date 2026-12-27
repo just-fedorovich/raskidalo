@@ -5,23 +5,21 @@ from collections import Counter
 from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 
 from src.db.models import User
+from src.services.names import full_name
 
 MAX_PEOPLE = 8
 MAX_REQUESTS = 5
 
 
 def _label(user: User) -> str:
-    name = user.first_name or "Без имени"
+    name = full_name(user)
     return f"{name} (@{user.username})" if user.username else name
 
 
 def names(people: list[User]) -> list[str]:
     """Имена для текста и кнопок. Тёзки различаются по @username."""
-    first = Counter(p.first_name for p in people)
-    return [
-        p.first_name if p.first_name and first[p.first_name] == 1 else _label(p)
-        for p in people
-    ]
+    count = Counter(full_name(p) for p in people)
+    return [full_name(p) if count[full_name(p)] == 1 else _label(p) for p in people]
 
 
 def listed(people: list[User]) -> str:

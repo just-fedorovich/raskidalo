@@ -5,11 +5,9 @@ import hmac
 import json
 import time
 import unittest
-from io import BytesIO
-from datetime import date, timedelta
-from unittest.mock import AsyncMock, patch
 from datetime import date, datetime, timedelta
-from unittest.mock import patch
+from io import BytesIO
+from unittest.mock import AsyncMock, patch
 from urllib.parse import urlencode
 
 # Первым: этот модуль подменяет DATABASE_URL до импорта src.
@@ -44,9 +42,8 @@ from alembic.config import Config
 from src.db.base import SessionLocal
 from src.db.models import City, Country, FriendLink, Location, Trip, User, VisibilitySettings
 from src.handlers.location import SetCity
-from src.services import cities, photos
+from src.services import cities, news, photos
 from src.services.account import delete_account
-from src.services import cities, news
 from src.services.clock import utcnow
 from src.services.friends import add_link, aliases, get_friendship
 from src.web import server

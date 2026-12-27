@@ -41,5 +41,5 @@ async def send_faq(message: Message) -> None:
 
 @router.callback_query(F.data == "faq")
 async def show_faq(callback: CallbackQuery) -> None:
-    await show_screen(callback, FAQ_TEXT, FAQ_KB, NO_PREVIEW)
+    await show_screen(callback, FAQ_TEXT, FAQ_KB, link_preview_options=NO_PREVIEW)
     await callback.answer()
