@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session
 
 from src.db.base import SessionLocal
 from src.db.models import User
-from src.keyboards import ADD_KB, AUTHOR_KB, MAIN_MENU_KB
+from src.keyboards import ADD_KB, HELP_KB, MAIN_MENU_KB
 from src.services.friends import friend_ids, incoming_requests, outgoing_count
 
 router = Router()
@@ -75,7 +75,7 @@ async def cmd_menu(message: Message, state: FSMContext) -> None:
 @router.message(Command("help"))
 async def cmd_help(message: Message, state: FSMContext) -> None:
     await state.clear()
-    await message.answer(HELP_TEXT, reply_markup=AUTHOR_KB)
+    await message.answer(HELP_TEXT, reply_markup=HELP_KB)
 
 
 @router.callback_query(F.data == "menu")

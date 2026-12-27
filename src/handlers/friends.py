@@ -307,6 +307,9 @@ async def my_friends(callback: CallbackQuery, state: FSMContext) -> None:
         await callback.message.answer(
             "\n".join(lines)[:4096], reply_markup=InlineKeyboardMarkup(inline_keyboard=rows)
         )
+        from src.handlers.hints import show_hint  # hints сам берёт отсюда заявки
+
+        await show_hint(callback.bot, me)
     await callback.answer()
 
 

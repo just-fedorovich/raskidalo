@@ -19,6 +19,7 @@ from aiogram.types import InlineKeyboardMarkup
 
 from src.db import split
 from src.db.base import SessionLocal
+from src.handlers.hint_view import request_nudge, roll_nudge
 from src.handlers.nearby import arrival_message, check_message
 from src.handlers.trips import coming_message, match_message, prompt_message
 from src.services.analytics import track
@@ -31,6 +32,7 @@ from src.services.nearby import (
     take_city_checks,
     wants_nearby,
 )
+from src.services.nudge import take_nudges
 from src.services.residence import daily
 from src.services.rolls import purge_old
 from src.services.trips import purge_past, take_matches, take_prompts
@@ -138,6 +140,17 @@ async def remind_trips(bot: Bot) -> None:
             _track(user_id, f"trip_prompt_{kind}")
 
 
+async def nudge_newcomers(bot: Bot) -> None:
+    """Одно тихое сообщение тому, кто пришёл вчера и кого кто-то ждёт (ADR-46)."""
+    with SessionLocal.begin() as session:
+        outgoing = [
+            (n.user_id, *(request_nudge if n.kind == "request" else roll_nudge)(n.people))
+            for n in take_nudges(session)
+        ]
+    for user_id, text, kb in outgoing:
+        await notify(bot, user_id, text, kb, silent=True)
+
+
 async def backup_database(bot: Bot) -> None:
     """Раз в сутки — копия базы в хранилище Railway (ADR-22)."""
     # В потоке: выгрузка не должна задерживать ответы бота.
@@ -170,6 +183,7 @@ JOBS = [
     ask_cities,
     announce_matches,
     remind_trips,
+    nudge_newcomers,
     forget_rolls,
     backup_database,
 ]
