@@ -28,7 +28,7 @@ SENT = "newcomer_nudge_sent"
 # о них это сообщение и напоминает.
 QUIET = timedelta(days=3)
 PUSHES = (
-    "nearby_notified", "city_check_sent", "trip_match_notified",
+    "nearby_notified", "city_check_sent", "city_fixed", "trip_match_notified",
     "trip_prompt_soon", "trip_prompt_arrival", "trip_prompt_return",
 )
 # Если из первых TRIAL получивших бота заблокируют TRIAL_BLOCKS, выключаемся.

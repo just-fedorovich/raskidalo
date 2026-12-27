@@ -56,6 +56,12 @@ def districts() -> dict[int, int]:
     return _districts
 
 
+def city_of_district(session: Session, city_id: int) -> int:
+    """id города, если это его район, иначе тот же id."""
+    parent = districts().get(city_id)
+    return parent if parent and session.get(City, parent) else city_id
+
+
 def normalize(text: str) -> str:
     return text.strip().lower().replace("ё", "е")
 

@@ -24,7 +24,13 @@ from src.handlers.nearby import who_is_here
 from src.handlers.trips import trip_typed
 from src.keyboards import MAIN_MENU_KB, WELCOME_KB
 from src.services.analytics import track
-from src.services.cities import city_label, find_places, nearest_cities, search_cities
+from src.services.cities import (
+    city_label,
+    city_of_district,
+    find_places,
+    nearest_cities,
+    search_cities,
+)
 from src.services.clock import utcnow
 from src.services.locations import set_location
 from src.services.residence import prepare_move
@@ -175,6 +181,8 @@ async def city_typed(message: Message, state: FSMContext) -> None:
 async def city_picked(callback: CallbackQuery, state: FSMContext) -> None:
     city_id = int((callback.data or "pick_city:0").split(":", 1)[1])
     with SessionLocal() as session:
+        # Кнопка из старого сообщения может вести на район.
+        city_id = city_of_district(session, city_id)
         city = session.get(City, city_id)
         country_code = city.country_code if city else None
     prepare_move(callback.from_user.id, country_code)

@@ -20,11 +20,12 @@ from aiogram.types import InlineKeyboardMarkup
 from src.db import split
 from src.db.base import SessionLocal
 from src.handlers.hint_view import request_nudge, roll_nudge
-from src.handlers.nearby import arrival_message, check_message
+from src.handlers.nearby import arrival_message, check_message, district_message
 from src.handlers.trips import coming_message, match_message, prompt_message
 from src.services.analytics import track
 from src.services.backup import backup_if_due
 from src.services.clock import utcnow
+from src.services.locations import leave_district, people_in_districts
 from src.services.nearby import (
     LOUD_HOURS,
     local_hour,
@@ -87,6 +88,29 @@ async def announce_arrivals(bot: Bot) -> None:
     for user_id, text, kb, silent in outgoing:
         if await notify(bot, user_id, text, kb, silent):
             _track(user_id, "nearby_notified")
+
+
+_districts_fixed = False
+
+
+async def fix_districts(bot: Bot) -> None:
+    """Один раз после запуска: «Кунцево» → Москва, и сказать об этом (ADR-47)."""
+    global _districts_fixed
+    if _districts_fixed or split.suspended():
+        return
+    with SessionLocal() as session:
+        people = people_in_districts(session)
+    for user_id in people:
+        # По одному: после сбоя сообщение получат все, кого ещё не исправили.
+        with SessionLocal.begin() as session:
+            changed = leave_district(session, user_id)
+            if changed is None:
+                continue
+            text, kb = district_message(session, *changed)
+            silent = local_hour(changed[1]) not in LOUD_HOURS
+        if await notify(bot, user_id, text, kb, silent):
+            _track(user_id, "city_fixed")
+    _districts_fixed = True
 
 
 async def ask_cities(bot: Bot) -> None:
@@ -179,6 +203,7 @@ async def keep_regions(bot: Bot) -> None:
 # keep_regions первым: после сбоя остальным нужна уже проверенная база.
 JOBS = [
     keep_regions,
+    fix_districts,  # раньше остальных: они называют город человека
     announce_arrivals,
     ask_cities,
     announce_matches,
