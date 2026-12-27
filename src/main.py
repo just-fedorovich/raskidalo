@@ -13,6 +13,7 @@ from src.handlers.hints import router as hints_router
 from src.handlers.invites import router as invites_router
 from src.handlers.menu import router as menu_router
 from src.handlers.nearby import router as nearby_router
+from src.handlers.news import router as news_router
 from src.handlers.viewing import router as viewing_router
 from src.jobs import run_jobs
 from src.middlewares import ActivityMiddleware, RegionMiddleware, ThrottleMiddleware
@@ -107,6 +108,7 @@ async def main() -> None:
     dp.include_router(rolls_router)
     dp.include_router(hints_router)
     dp.include_router(faq_router)
+    dp.include_router(news_router)
     dp.include_router(viewing_router)
     dp.include_router(nearby_router)
     dp.include_router(settings_router)

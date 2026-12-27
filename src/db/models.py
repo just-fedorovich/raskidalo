@@ -104,6 +104,8 @@ class VisibilitySettings(Base):
     ask_city: Mapped[bool] = mapped_column(Boolean, default=True, server_default=true())
     # Этап 14: находить по @username и в списке контактов Telegram.
     findable: Mapped[bool] = mapped_column(Boolean, default=True, server_default=true())
+    # Присылать редкие сообщения о новинках бота (ADR-50).
+    send_news: Mapped[bool] = mapped_column(Boolean, default=True, server_default=true())
 
 
 class RollMark(Base):

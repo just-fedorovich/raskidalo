@@ -8,12 +8,14 @@ from datetime import datetime, timedelta, timezone
 from unittest.mock import patch
 from zoneinfo import ZoneInfo
 
+# Первым: этот модуль подменяет DATABASE_URL до импорта src.
+from tests import test_return_loop as base  # isort: skip
+
 from src import jobs
 from src.db.base import SessionLocal
 from src.db.models import User, VisibilitySettings
 from src.services import hiding
 from src.services.viewing import view_user
-from tests import test_return_loop as base
 from tests.test_return_loop import ANYA, BORYA, HAIFA
 
 NOW = datetime(2026, 12, 27, 15, 15)  # 17:15 в Хайфе

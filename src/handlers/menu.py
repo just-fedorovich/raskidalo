@@ -16,6 +16,7 @@ from sqlalchemy.orm import Session
 from src.db.base import SessionLocal
 from src.db.models import User
 from src.config.settings import WEBAPP_URL
+from src.handlers.news import with_news
 from src.keyboards import ADD_KB, BACK, HELP_KB, MAIN_MENU_KB
 from src.services.friends import friend_ids, incoming_requests, outgoing_count
 
@@ -49,6 +50,7 @@ HELP_TEXT = (
 SCREENS = (
     WHAT_NEXT, "📨 Как позвать", "⚙️ Настройки", "👥", "📨 Заявки тебе",
     "🗑 Кого убрать", "🗑 Убрать", "❓ Вопросы и ответы",
+    "🗞 Что нового",
 )
 
 
@@ -99,13 +101,15 @@ def next_step(session: Session, user_id: int) -> tuple[str, InlineKeyboardMarkup
 @router.message(Command("menu"))
 async def cmd_menu(message: Message, state: FSMContext) -> None:
     await state.clear()
-    with SessionLocal() as session:
+    with SessionLocal.begin() as session:
         user = session.get(User, message.from_user.id) if message.from_user else None
         known = user is not None and user.deleted_at_utc is None
+        if known:
+            text, kb = with_news(session, user.telegram_id, WHAT_NEXT, MAIN_MENU_KB)
     if not known:
         await message.answer("Сначала нажми /start.")
         return
-    await message.answer(WHAT_NEXT, reply_markup=MAIN_MENU_KB)
+    await message.answer(text, reply_markup=kb)
 
 
 @router.message(F.text == BACK)
@@ -127,11 +131,13 @@ async def cmd_help(message: Message, state: FSMContext) -> None:
 async def back_to_menu(callback: CallbackQuery, state: FSMContext) -> None:
     """«В меню» с экранов меню: на том же месте, без нового сообщения."""
     await state.clear()
+    with SessionLocal.begin() as session:
+        text, kb = with_news(session, callback.from_user.id, WHAT_NEXT, MAIN_MENU_KB)
     if callback.message is not None:
         try:
-            await callback.message.edit_text(WHAT_NEXT, reply_markup=MAIN_MENU_KB)
+            await callback.message.edit_text(text, reply_markup=kb)
         except TelegramBadRequest:
-            await callback.message.answer(WHAT_NEXT, reply_markup=MAIN_MENU_KB)
+            await callback.message.answer(text, reply_markup=kb)
     await callback.answer()
 
 

@@ -5,7 +5,7 @@ import hmac
 import json
 import time
 import unittest
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from unittest.mock import patch
 from urllib.parse import urlencode
 
@@ -40,7 +40,7 @@ from alembic.config import Config
 from src.db.base import SessionLocal
 from src.db.models import City, Country, FriendLink, Location, Trip, User, VisibilitySettings
 from src.handlers.location import SetCity
-from src.services import cities
+from src.services import cities, news
 from src.services.clock import utcnow
 from src.services.friends import add_link, get_friendship
 from src.web import server
@@ -420,6 +420,20 @@ class WebappTest(unittest.IsolatedAsyncioTestCase):
             answer = await self.call("GET", "/api/home", status=500)
         self.assertNotIn("секрет", answer["text"])
         sentry.assert_called_once()
+
+    async def test_news_card(self) -> None:
+        """Новинку отдаём при открытии карты, пока её не закрыли (ADR-50)."""
+        with SessionLocal.begin() as s:
+            s.get(User, ANYA).created_at_utc = datetime(2026, 1, 1)
+        self.assertNotIn("news", await self.call("GET", "/api/home"))
+        first, *older = [n.key for n in news.NEWS if n.line]
+        self.assertEqual((await self.call("GET", "/api/home?open=1"))["news"]["key"], first)
+        await self.call("POST", "/api/news", key=first, done=False)
+        self.assertTrue((await self.call("GET", "/api/home?open=1"))["news"])
+        for key in (first, *older):
+            await self.call("POST", "/api/news", key=key, done=True)
+        self.assertIsNone((await self.call("GET", "/api/home?open=1"))["news"])
+        await self.call("POST", "/api/news", status=400, key="чужое", done=True)
 
     async def test_switch(self) -> None:
         """Без WEBAPP_URL нет ни сервера, ни кнопки; выключение убирает кнопку."""
