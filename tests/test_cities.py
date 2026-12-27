@@ -4,6 +4,7 @@ import csv
 import unittest
 from importlib.util import module_from_spec, spec_from_file_location
 from pathlib import Path
+from unittest.mock import patch
 
 # Первым: этот модуль подменяет DATABASE_URL до импорта src.
 from tests import test_return_loop  # noqa: F401  # isort: skip
@@ -143,6 +144,49 @@ class CitiesTest(unittest.TestCase):
             delimiter="\t",
         )
         self.assertEqual(build(list(rows)), {3: 1})
+
+
+class CityLabelsTest(unittest.TestCase):
+    def setUp(self) -> None:
+        engine = create_engine("sqlite://")
+        self.addCleanup(engine.dispose)
+        Base.metadata.create_all(engine, tables=[Country.__table__, City.__table__])
+        self.s = Session(engine)
+        self.addCleanup(self.s.close)
+        self.s.add(Country(code="RU", name_ru="Россия", name_en="Russia"))
+        for city_id, name in enumerate(("Берёзовка", "Берёзовка", "Берёзовка", "Руза"), 1):
+            self.s.add(
+                City(id=city_id, country_code="RU", name_ru=name, name_en=name,
+                     latitude=0, longitude=0, timezone_iana="UTC")
+            )
+        self.s.flush()
+        table = {
+            1: ("Пермский край", "Березовский р-н"),
+            2: ("Омская обл.", "Первый р-н"),
+            3: ("Омская обл.", "Второй р-н"),
+            4: ("Московская обл.", ""),
+        }
+        patcher = patch.object(cities, "_regions", table)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def labels(self, *ids: int) -> list[str]:
+        return cities.city_labels(self.s, [self.s.get(City, i) for i in ids])
+
+    def test_region_only_where_names_repeat(self) -> None:
+        self.assertEqual(
+            self.labels(1, 2, 4),
+            ["Берёзовка, Пермский край, Россия", "Берёзовка, Омская обл., Россия",
+             "Руза, Россия"],
+        )
+        self.assertEqual(self.labels(1), ["Берёзовка, Россия"])
+
+    def test_district_when_region_is_shared(self) -> None:
+        self.assertEqual(
+            self.labels(1, 2, 3),
+            ["Берёзовка, Пермский край, Россия", "Берёзовка, Первый р-н, Россия",
+             "Берёзовка, Второй р-н, Россия"],
+        )
 
 
 class SmallCitiesMigrationTest(unittest.TestCase):

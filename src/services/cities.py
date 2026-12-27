@@ -1,5 +1,8 @@
+import csv
 import difflib
 import math
+from collections import Counter
+from collections.abc import Sequence
 from pathlib import Path
 
 from sqlalchemy import select
@@ -128,6 +131,37 @@ def city_label(session: Session, city: City) -> str:
     country = session.get(Country, city.country_code)
     country_name = country.name_ru if country else city.country_code
     return f"{city.name_ru}, {country_name}"
+
+
+# Область и район тёзок внутри страны: City.id -> (область, район).
+# Файл собирает scripts/build_city_regions.py.
+_regions: dict[int, tuple[str, str]] | None = None
+REGIONS_CSV = POPULATION_CSV.with_name("city_regions.csv")
+
+
+def regions() -> dict[int, tuple[str, str]]:
+    global _regions
+    if _regions is None:
+        with REGIONS_CSV.open(encoding="utf-8", newline="") as f:
+            _regions = {int(i): (region, district) for i, region, district in csv.reader(f)}
+    return _regions
+
+
+def city_labels(session: Session, cities: Sequence[City]) -> list[str]:
+    """Подписи кнопок для списка городов.
+
+    Область добавляется, только если без неё кнопки одинаковые; если и
+    область общая, вместо неё район.
+    """
+    labels = [city_label(session, city) for city in cities]
+    for part in (0, 1):
+        repeated = Counter(labels)
+        for i, city in enumerate(cities):
+            place = regions().get(city.id, ("", ""))[part]
+            if repeated[labels[i]] > 1 and place:
+                country = city_label(session, city).rsplit(", ", 1)[1]
+                labels[i] = f"{city.name_ru}, {place}, {country}"
+    return labels
 
 
 def search_cities(session: Session, query: str) -> list[City]:

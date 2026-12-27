@@ -30,6 +30,7 @@ from src.keyboards import is_author
 from src.services.analytics import track
 from src.services.cities import (
     city_label,
+    city_labels,
     country_point,
     distance_between,
     suggest_cities,
@@ -275,7 +276,12 @@ async def find_cities(request: web.Request) -> web.Response:
         raise BAD
     with SessionLocal() as session:
         found = suggest_cities(session, query[:64])
-        return web.json_response({"cities": [_city(session, c) for c in found]})
+        cities = []
+        for city, label in zip(found, city_labels(session, found)):
+            # Подпись «название, область, страна»: всё после названия — мелким.
+            place = label.removeprefix(f"{city.name_ru}, ")
+            cities.append(_city(session, city) | {"country": place})
+        return web.json_response({"cities": cities})
 
 
 @routes.post("/api/city")

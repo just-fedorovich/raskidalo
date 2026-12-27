@@ -26,6 +26,7 @@ from src.keyboards import MAIN_MENU_KB, WELCOME_KB
 from src.services.analytics import track
 from src.services.cities import (
     city_label,
+    city_labels,
     city_of_district,
     find_places,
     nearest_cities,
@@ -60,13 +61,8 @@ class SetCity(StatesGroup):
 
 def _city_buttons(session, cities) -> list[list[InlineKeyboardButton]]:
     return [
-        [
-            InlineKeyboardButton(
-                text=city_label(session, city),
-                callback_data=f"pick_city:{city.id}",
-            )
-        ]
-        for city in cities
+        [InlineKeyboardButton(text=label, callback_data=f"pick_city:{city.id}")]
+        for city, label in zip(cities, city_labels(session, cities))
     ]
 
 

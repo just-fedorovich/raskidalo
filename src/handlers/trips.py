@@ -31,6 +31,7 @@ from src.services.analytics import track
 from src.services.cities import (
     biggest_cities,
     city_label,
+    city_labels,
     distance_between,
     find_places,
 )
@@ -302,7 +303,10 @@ async def trip_typed(message: Message, state: FSMContext) -> None:
             choices = _country_choices(session, user_id, country)
         elif len(cities) > 1:
             choices = cities
-        rows = [_button(city_label(session, c), f"trip_city:{c.id}") for c in choices]
+        rows = [
+            _button(label, f"trip_city:{c.id}")
+            for c, label in zip(choices, city_labels(session, choices))
+        ]
         country_name = country.name_ru if country else None
 
     await state.set_state(NewTrip.waiting)
