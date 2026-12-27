@@ -38,8 +38,7 @@ def with_news(
     return f"{text}\n\n🆕 {item.line}", InlineKeyboardMarkup(inline_keyboard=rows)
 
 
-def news_screen() -> tuple[str, InlineKeyboardMarkup]:
-    shown = news.NEWS[:LIST_SIZE]
+def news_screen(shown: list[news.News]) -> tuple[str, InlineKeyboardMarkup]:
     text = "\n\n".join(["🗞 Что нового", *(f"• {n.title}. {n.text}" for n in shown)])
     shortcut = any(n.key == "shortcut" for n in shown)
     return text, InlineKeyboardMarkup(
@@ -66,10 +65,15 @@ def letter_kb(has_friends: bool) -> InlineKeyboardMarkup:
 async def show_news(callback: CallbackQuery) -> None:
     user_id = callback.from_user.id
     with SessionLocal.begin() as session:
-        for item in news.NEWS[:LIST_SIZE]:
+        # Первой — та, о которой говорила строка в меню: она могла уже
+        # выпасть из свежих, если с тех пор вышло несколько обновлений.
+        item = news.current(session, user_id)
+        first = [item] if item else []
+        shown = [*first, *(n for n in news.NEWS if n not in first)][:LIST_SIZE]
+        for item in shown:
             if item.line:
                 news.mark_opened(session, user_id, item.key)
-    text, kb = news_screen()
+    text, kb = news_screen(shown)
     from src.handlers.menu import show_screen  # menu сам берёт отсюда with_news
 
     await show_screen(callback, text, kb)
