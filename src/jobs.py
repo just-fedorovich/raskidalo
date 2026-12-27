@@ -21,10 +21,12 @@ from src.db import split
 from src.db.base import SessionLocal
 from src.handlers.hint_view import request_nudge, roll_nudge
 from src.handlers.nearby import arrival_message, check_message
+from src.handlers.settings import hiding_ends_message
 from src.handlers.trips import coming_message, match_message, prompt_message
 from src.services.analytics import track
 from src.services.backup import backup_if_due
 from src.services.clock import utcnow
+from src.services.hiding import end_hiding, take_warnings
 from src.services.nearby import (
     LOUD_HOURS,
     local_hour,
@@ -151,6 +153,18 @@ async def nudge_newcomers(bot: Bot) -> None:
         await notify(bot, user_id, text, kb, silent=True)
 
 
+async def end_hidings(bot: Bot) -> None:
+    """Невидимка на время: сначала предупредить, потом выключить."""
+    with SessionLocal.begin() as session:
+        end_hiding(session)
+        outgoing = [
+            (user_id, *hiding_ends_message(until, see))
+            for user_id, until, see in take_warnings(session)
+        ]
+    for user_id, text, kb in outgoing:
+        await notify(bot, user_id, text, kb)
+
+
 async def backup_database(bot: Bot) -> None:
     """Раз в сутки — копия базы в хранилище Railway (ADR-22)."""
     # В потоке: выгрузка не должна задерживать ответы бота.
@@ -179,6 +193,7 @@ async def keep_regions(bot: Bot) -> None:
 # keep_regions первым: после сбоя остальным нужна уже проверенная база.
 JOBS = [
     keep_regions,
+    end_hidings,
     announce_arrivals,
     ask_cities,
     announce_matches,

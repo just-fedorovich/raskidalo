@@ -273,7 +273,7 @@ class MetricsTest(MetricsCase):
         rows = [[InlineKeyboardButton(text="📊 Статистика", url="https://x.y")]]
         with patch.object(settings, "STATS_ROWS", rows):
             for user_id, name in ((AUTHOR, AUTHOR_USERNAME), (ANYA, "u101")):
-                for data in ("settings", "st_invis"):  # и после переключения
+                for data in ("settings", "st_see"):  # и после переключения
                     throttle._last.clear()
                     user = TgUser(id=user_id, is_bot=False, first_name="Г", username=name)
                     message = Message(message_id=1, date=1, chat=Chat(id=user_id, type="private"))

@@ -3,6 +3,7 @@
 level: 'friends' — локацию видят только взаимные друзья; 'none' — никто.
 granularity: 'country_city' | 'country_only' | 'nothing' — что именно видно.
 invisible_mode: невидимка — временный «выключатель» поверх level (ADR-14).
+Срок невидимки — в src/services/hiding.py.
 notify_nearby: сообщать, когда друг приехал в мой город (Этап 10).
 ask_city: раз в 3–4 недели спрашивать «ты всё ещё в X?» (Этап 10).
 findable: можно ли найти меня по @username и в контактах Telegram (Этап 14).

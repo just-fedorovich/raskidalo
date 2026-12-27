@@ -44,6 +44,7 @@ from src.services.friends import (
     list_friends,
     outgoing_count,
 )
+from src.services.hiding import TERMS, hide, unhide, until_label
 from src.services.invites import get_or_create_token
 from src.services.locations import confirm_location, set_location
 from src.services.metrics import collect, live
@@ -163,6 +164,7 @@ def _settings(session: Session, user_id: int) -> dict:
     return {
         "see": get_see(settings),
         **{field: getattr(settings, field) for field in SWITCHES},
+        "invisible_until": until_label(session, settings),
     }
 
 
@@ -329,6 +331,12 @@ async def change_settings(request: web.Request) -> web.Response:
         if field == "see" and isinstance(value, str) and value in SEE:
             set_see(settings, value)
             field = "granularity"
+        elif field == "hide" and isinstance(value, str) and value in TERMS:
+            hide(session, settings, value)
+            field = "invisible_mode"
+        elif field == "invisible_mode" and isinstance(value, bool):
+            # True присылает только страница, открытая до обновления.
+            hide(session, settings, "forever") if value else unhide(settings)
         elif field in SWITCHES and isinstance(value, bool):
             setattr(settings, field, value)
         else:
