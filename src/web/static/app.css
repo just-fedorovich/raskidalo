@@ -80,6 +80,7 @@ button:disabled{opacity:.5}
 .tabs button{min-height:46px;border-radius:23px;text-align:center;font-weight:700;font-size:15px}
 .tabs button[aria-pressed=true]{background:var(--ink);color:#fff}
 .tabs.off{opacity:.45}
+.terms{margin-bottom:10px}
 .switch{display:flex;align-items:center;gap:12px;width:100%;min-height:60px}
 .switch span{flex:1}
 .switch b{display:block;font-weight:600}

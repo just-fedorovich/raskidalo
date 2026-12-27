@@ -282,7 +282,12 @@ class WebappTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(saved["see"], "country")
         saved = await self.call("POST", "/api/settings", invisible_mode=True)
         self.assertTrue(saved["invisible_mode"])
-        for bad in ({"see": "all"}, {"see": []}, {"level": "none"}, {"user_id": 2},
+        self.assertIsNone(saved["invisible_until"])
+        saved = await self.call("POST", "/api/settings", hide="week")
+        self.assertRegex(saved["invisible_until"], r"^\d+ \w+, \d\d:\d\d$")
+        saved = await self.call("POST", "/api/settings", invisible_mode=False)
+        self.assertEqual((saved["invisible_mode"], saved["invisible_until"]), (False, None))
+        for bad in ({"see": "all"}, {"hide": "year"}, {"hide": []}, {"see": []}, {"level": "none"}, {"user_id": 2},
                     {"ask_city": 1}, {"ask_city": True, "findable": False}, {}):
             with self.subTest(bad):
                 await self.call("POST", "/api/settings", status=400, **bad)

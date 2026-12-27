@@ -631,12 +631,13 @@
 
   const privacyScreen = () => {
     const s = home.settings;
-    const set = (field, value) => act(async () => {
-      s[field] = value; // сразу, чтобы переключатель не залипал
+    const set = (field, value, shown = {[field]: value}) => act(async () => {
+      Object.assign(s, shown); // сразу, чтобы переключатель не залипал
       draw();
       buzz();
       try {
         Object.assign(s, await api('POST', 'settings', {[field]: value}));
+        if (stack[stack.length - 1][0] === privacyScreen) draw(); // срок невидимки знает только сервер
       } catch (error) {
         home = await api('GET', 'home').catch(() => home);
         draw();
@@ -648,8 +649,9 @@
       : hidden ? 'Друзья не видят, где ты'
         : s.see === 'country' ? `Друзья видят: ${home.city.country}, город скрыт`
           : `Друзья видят: ${home.city.name}, ${home.city.country}`;
-    const toggle = (field, title, hint) => el('button', {class: 'switch', role: 'switch', 'aria-checked': String(s[field]),
-      onclick: set(field, !s[field])},
+    const hide = (term) => set('hide', term, {invisible_mode: true, invisible_until: term === 'forever' ? null : '…'});
+    const toggle = (field, title, hint, onclick = set(field, !s[field])) => el('button', {class: 'switch', role: 'switch', 'aria-checked': String(s[field]),
+      onclick},
     el('span', {}, el('b', {}, title), el('small', {}, hint)), el('i'));
     const box = el('div', {role: 'img', 'aria-label': seen});
     const scroll = root.querySelector('.sheet.tall');
@@ -660,7 +662,14 @@
         el('button', {'aria-pressed': String(s.see === value), onclick: set('see', value)}, text))),
       el('p', {class: 'muted'}, s.invisible_mode ? 'Пока включена невидимка, друзья не видят ничего.' : 'Точный адрес не видит никто. Мы его и сами не знаем.'),
       el('div', {},
-        toggle('invisible_mode', 'Невидимка', 'вытащить булавку, пока не передумаешь'),
+        // Одно нажатие прячет на день, насовсем — второе: город чаще забывают открыть, чем скрыть.
+        toggle('invisible_mode', 'Невидимка', !s.invisible_mode ? 'вытащить булавку на день или дольше'
+          : s.invisible_until === '…' ? 'включаю…' : s.invisible_until ? `до ${s.invisible_until}, потом выключится сама` : 'пока не выключишь',
+        s.invisible_mode ? set('invisible_mode', false, {invisible_mode: false, invisible_until: null}) : hide('day')),
+        s.invisible_mode && el('div', {class: 'tabs terms', role: 'group', 'aria-label': 'На сколько спрятаться'},
+          el('button', {onclick: hide('day')}, 'На день'),
+          el('button', {onclick: hide('week')}, 'На неделю'),
+          el('button', {onclick: hide('forever'), 'aria-pressed': String(!s.invisible_until)}, 'Насовсем')),
         toggle('notify_nearby', 'Друг в моём городе', 'сообщать нам обоим'),
         toggle('ask_city', 'Спрашивать, где я', 'раз в месяц, без фанатизма'),
         toggle('findable', 'Меня можно найти', 'по @username и в контактах Telegram'),
