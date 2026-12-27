@@ -71,6 +71,7 @@ routes = web.RouteTableDef()
 BOT = web.AppKey("bot", Bot)
 STORAGE = web.AppKey("storage", BaseStorage)
 
+STALE = timedelta(days=14)
 SWITCHES = ("invisible_mode", "notify_nearby", "ask_city", "findable")
 
 
@@ -184,6 +185,8 @@ def _home(session: Session, user_id: int) -> dict:
     return {
         "city": _city(session, city) if city else None,
         "ago": time_ago(location.updated_at_utc) if city else None,
+        # Город давно не подтверждали: карта предложит сделать это одной кнопкой.
+        "stale": bool(city) and utcnow() - location.updated_at_utc >= STALE,
         "pins": pins,
         "friends": len(friends),
         "hidden": hidden,
@@ -518,7 +521,7 @@ async def add_friend(request: web.Request) -> web.Response:
             name = target.first_name or target.username
     if target_id is None:
         raise Refusal(
-            404, "not_found", "В Раскидало такого пока не видно. Отправь ему ссылку."
+            404, "not_found", "В Раскидало этого человека пока не видно. Отправь ссылку."
         )
     bot = request.app[BOT]
     results = await request_people(bot, me, {target_id: name}, None)

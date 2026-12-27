@@ -1,6 +1,7 @@
 """Меню и путь новичка (Этап 16): через диспетчер, без сети."""
 
 import unittest
+from datetime import timedelta
 from unittest.mock import patch
 
 # Первым: этот модуль подменяет DATABASE_URL до импорта src.
@@ -8,7 +9,7 @@ from tests import test_return_loop as base  # isort: skip
 
 from aiogram import Dispatcher
 from aiogram.exceptions import TelegramBadRequest
-from aiogram.methods import EditMessageText, GetMe, SendMessage, SendPhoto, SetMyCommands
+from aiogram.methods import EditMessageReplyMarkup, EditMessageText, GetMe, SendMessage, SendPhoto, SetMyCommands
 from aiogram.types import (
     CallbackQuery, Chat, InlineKeyboardButton, InlineKeyboardMarkup, Message, Update,
     User as TgUser, WebAppInfo,
@@ -23,11 +24,12 @@ from src.db.models import City, Location, Trip, VisibilitySettings
 from src.handlers import (
     account, friends, invites, location, menu, nearby, rolls, settings, start, trips, viewing,
 )
-from src.keyboards import ADD_KB, MAIN_MENU_KB
+from src.keyboards import ADD_KB, BACK, MAIN_MENU_KB
 from src.services import cities
+from src.services.clock import time_ago, utcnow
 from src.services.friends import get_friendship
 from src.services.invites import get_or_create_token
-from tests.test_return_loop import ANYA, BORYA, HAIFA, MOSCOW, FakeTelegram
+from tests.test_return_loop import ANYA, BORYA, HAIFA, MOSCOW, VIKA, FakeTelegram
 
 NEW = 50
 
@@ -87,9 +89,10 @@ class MenuTest(unittest.IsolatedAsyncioTestCase):
                           from_user=user, text=text)
         await dp.feed_update(self.bot, Update(update_id=1, message=message))
 
-    async def tap(self, user_id: int, value: str) -> None:
+    async def tap(self, user_id: int, value: str, text: str | None = None) -> None:
+        """text — что написано в сообщении, под которым нажали кнопку."""
         user = TgUser(id=user_id, is_bot=False, first_name="Гость", username=f"user{user_id}")
-        message = Message(message_id=1, date=1, chat=Chat(id=user_id, type="private"))
+        message = Message(message_id=1, date=1, chat=Chat(id=user_id, type="private"), text=text)
         callback = CallbackQuery(id="1", from_user=user, chat_instance="1", data=value, message=message)
         await dp.feed_update(self.bot, Update(update_id=1, callback_query=callback))
 
@@ -220,6 +223,80 @@ class MenuTest(unittest.IsolatedAsyncioTestCase):
                 self.tg.calls.clear()
                 await self.tap(ANYA, button)
                 self.assertTrue(self.last(ANYA).text)
+
+    async def test_screens_replace_each_other(self) -> None:
+        for button in ("my_friends", "add", "settings", "fr_list"):
+            with self.subTest(button):
+                await self.tap(ANYA, button, text=menu.WHAT_NEXT)
+                self.assertIsInstance(self.last(ANYA), EditMessageText)
+                self.assertTrue(self.last(ANYA).text.startswith(menu.SCREENS))
+                # Под обычным сообщением экран приходит новым: текст не пропадёт.
+                await self.tap(ANYA, button, text="🤝 Вы теперь друзья!")
+                self.assertIsInstance(self.last(ANYA), SendMessage)
+
+    async def test_answered_request_loses_its_buttons(self) -> None:
+        self.befriend(BORYA, ANYA, "pending")
+        await self.tap(ANYA, f"fr_decline:{BORYA}", text="Боря зовёт")
+        self.assertEqual(self.last(ANYA).text, "Боря зовёт\n\n❌ Заявка отклонена.")
+        self.assertIsNone(self.last(ANYA).reply_markup)
+        self.befriend(VIKA, ANYA, "pending")
+        await self.tap(ANYA, "my_friends")
+        shown = self.last(ANYA).text
+        await self.tap(ANYA, f"fr_decline:{VIKA}", text=shown)
+        self.assertIsInstance(self.last(ANYA), EditMessageText)
+        self.assertNotIn(f"fr_decline:{VIKA}", data(self.last(ANYA).reply_markup))
+
+    async def test_friend_is_removed_only_after_confirmation(self) -> None:
+        self.befriend(ANYA, BORYA)
+        await self.tap(ANYA, f"fr_remove:{BORYA}", text="🗑 Кого убрать из друзей?")
+        asked = self.last(ANYA)
+        self.assertIsInstance(asked, EditMessageText)
+        with SessionLocal() as s:
+            self.assertIsNotNone(get_friendship(s, ANYA, BORYA))
+        await self.tap(ANYA, f"fr_remove_yes:{BORYA}", text=asked.text)
+        self.assertIn("Друзей пока нет", self.last(ANYA).text)
+        with SessionLocal() as s:
+            self.assertIsNone(get_friendship(s, ANYA, BORYA))
+
+    async def test_question_can_be_left(self) -> None:
+        self.live_in(ANYA, HAIFA)
+        for button in ("set_city", "add_friend"):
+            with self.subTest(button):
+                await self.tap(ANYA, button)
+                self.assertEqual(self.last(ANYA).reply_markup.keyboard[-1][0].text, BACK)
+                await self.send(ANYA, BACK)
+                self.assertEqual(self.last(ANYA).reply_markup, MAIN_MENU_KB)
+        self.assertEqual(self.city_of(ANYA), HAIFA)
+        for button in ("find_friend", "fic_other", "trip"):
+            with self.subTest(button):
+                await self.tap(ANYA, button)
+                self.assertIn("menu", data(self.last(ANYA).reply_markup))
+
+    async def test_trip_is_cancelled_only_after_confirmation(self) -> None:
+        self.live_in(ANYA, HAIFA)
+        await self.send(ANYA, "лечу в Москву завтра на неделю")
+        with SessionLocal() as s:
+            trip_id = s.query(Trip).one().id
+
+        def buttons():
+            return data([m for m in self.tg.calls if isinstance(m, EditMessageReplyMarkup)][-1].reply_markup)
+
+        await self.tap(ANYA, f"trip_del:{trip_id}")
+        self.assertEqual(buttons(), [f"trip_del_yes:{trip_id}", f"trip_keep:{trip_id}"])
+        await self.tap(ANYA, f"trip_keep:{trip_id}")
+        self.assertIn(f"trip_del:{trip_id}", buttons())
+        with SessionLocal() as s:
+            self.assertEqual(s.query(Trip).count(), 1)
+        await self.tap(ANYA, f"trip_del_yes:{trip_id}")
+        with SessionLocal() as s:
+            self.assertEqual(s.query(Trip).count(), 0)
+
+    def test_time_ago_in_plain_russian(self) -> None:
+        for days, text in ((0, "только что"), (1, "вчера"), (2, "2 дня назад"), (5, "5 дней назад"),
+                           (21, "21 день назад"), (30, "месяц назад"), (75, "2 месяца назад"),
+                           (364, "12 месяцев назад"), (400, "больше года назад")):
+            with self.subTest(days):
+                self.assertEqual(time_ago(utcnow() - timedelta(days=days)), text)
 
     async def test_commands_are_registered(self) -> None:
         await main.set_commands(self.bot)

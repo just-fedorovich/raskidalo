@@ -4,12 +4,19 @@ from aiogram import F, Router
 from aiogram.exceptions import TelegramBadRequest
 from aiogram.filters import Command
 from aiogram.fsm.context import FSMContext
-from aiogram.types import CallbackQuery, InlineKeyboardMarkup, Message
+from aiogram.types import (
+    CallbackQuery,
+    InlineKeyboardMarkup,
+    LinkPreviewOptions,
+    Message,
+    ReplyKeyboardRemove,
+)
 from sqlalchemy.orm import Session
 
 from src.db.base import SessionLocal
 from src.db.models import User
-from src.keyboards import ADD_KB, HELP_KB, MAIN_MENU_KB
+from src.config.settings import WEBAPP_URL
+from src.keyboards import ADD_KB, BACK, HELP_KB, MAIN_MENU_KB
 from src.services.friends import friend_ids, incoming_requests, outgoing_count
 
 router = Router()
@@ -24,7 +31,8 @@ ADD_TEXT = (
 )
 HELP_TEXT = (
     "Раскидало показывает, в каких городах сейчас твои друзья.\n\n"
-    "👥 Друзья: кто где, заявки, поиск по городу.\n"
+    + ("🗺 Карта своих: все друзья на одной карте.\n" if WEBAPP_URL else "")
+    + "👥 Друзья: кто где, заявки, поиск по городу.\n"
     "📨 Позвать друга: ссылка, выбор из Telegram или перекличка в чате.\n"
     "✈️ Еду в город: с кем пересечься. Можно просто написать «лечу в Тбилиси 3–7 января».\n"
     "📍 Мой город: сменить, когда переехал.\n"
@@ -34,6 +42,34 @@ HELP_TEXT = (
     "Город видят только взаимные друзья. Точного адреса я не знаю.\n\n"
     "/menu — открыть меню, /deleteme — удалить аккаунт."
 )
+
+
+# С чего начинаются экраны меню. Такое сообщение можно заменить следующим
+# экраном: ничего важного в чате не пропадёт.
+SCREENS = (
+    WHAT_NEXT, "📨 Как позвать", "⚙️ Настройки", "👥", "📨 Заявки тебе",
+    "🗑 Кого убрать", "🗑 Убрать", "❓ Вопросы и ответы",
+)
+
+
+async def show_screen(
+    callback: CallbackQuery,
+    text: str,
+    kb: InlineKeyboardMarkup,
+    preview: LinkPreviewOptions | None = None,
+) -> None:
+    """Открыть экран на месте предыдущего, а под обычным сообщением — новым."""
+    message = callback.message
+    if message is None:
+        return
+    if (getattr(message, "text", None) or "").startswith(SCREENS):
+        try:
+            await message.edit_text(text, reply_markup=kb, link_preview_options=preview)
+            return
+        except TelegramBadRequest as error:
+            if "not modified" in str(error):
+                return  # этот экран уже открыт
+    await message.answer(text, reply_markup=kb, link_preview_options=preview)
 
 
 def next_step(session: Session, user_id: int) -> tuple[str, InlineKeyboardMarkup]:
@@ -72,6 +108,15 @@ async def cmd_menu(message: Message, state: FSMContext) -> None:
     await message.answer(WHAT_NEXT, reply_markup=MAIN_MENU_KB)
 
 
+@router.message(F.text == BACK)
+async def leave_question(message: Message, state: FSMContext) -> None:
+    """«В меню» на нижней клавиатуре: выйти из вопроса, ничего не меняя."""
+    await state.clear()
+    # Убрать нижнюю клавиатуру и показать меню одним сообщением нельзя (UX-4).
+    await message.answer("Хорошо, ничего не меняю.", reply_markup=ReplyKeyboardRemove())
+    await message.answer(WHAT_NEXT, reply_markup=MAIN_MENU_KB)
+
+
 @router.message(Command("help"))
 async def cmd_help(message: Message, state: FSMContext) -> None:
     await state.clear()
@@ -93,6 +138,5 @@ async def back_to_menu(callback: CallbackQuery, state: FSMContext) -> None:
 @router.callback_query(F.data == "add")
 async def show_add(callback: CallbackQuery, state: FSMContext) -> None:
     await state.clear()
-    if callback.message is not None:
-        await callback.message.answer(ADD_TEXT, reply_markup=ADD_KB)
+    await show_screen(callback, ADD_TEXT, ADD_KB)
     await callback.answer()
