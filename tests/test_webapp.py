@@ -5,7 +5,7 @@ import hmac
 import json
 import time
 import unittest
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from unittest.mock import patch
 from urllib.parse import urlencode
 
@@ -414,6 +414,18 @@ class WebappTest(unittest.IsolatedAsyncioTestCase):
             answer = await self.call("GET", "/api/home", status=500)
         self.assertNotIn("секрет", answer["text"])
         sentry.assert_called_once()
+
+    async def test_news_card(self) -> None:
+        """Новинку отдаём при открытии карты, пока её не закрыли (ADR-50)."""
+        with SessionLocal.begin() as s:
+            s.get(User, ANYA).created_at_utc = datetime(2026, 1, 1)
+        self.assertNotIn("news", await self.call("GET", "/api/home"))
+        self.assertEqual((await self.call("GET", "/api/home?open=1"))["news"]["key"], "shortcut")
+        await self.call("POST", "/api/news", key="shortcut", done=False)
+        self.assertTrue((await self.call("GET", "/api/home?open=1"))["news"])
+        await self.call("POST", "/api/news", key="shortcut", done=True)
+        self.assertIsNone((await self.call("GET", "/api/home?open=1"))["news"])
+        await self.call("POST", "/api/news", status=400, key="чужое", done=True)
 
     async def test_switch(self) -> None:
         """Без WEBAPP_URL нет ни сервера, ни кнопки; выключение убирает кнопку."""

@@ -27,6 +27,7 @@ from src.handlers.menu import next_step
 from src.handlers.trips import PROBLEMS, TELL_REFUSALS, clean_ticket, take_announcement
 from src.jobs import notify
 from src.keyboards import is_author
+from src.services import news
 from src.services.analytics import track
 from src.services.cities import (
     city_label,
@@ -70,7 +71,7 @@ routes = web.RouteTableDef()
 BOT = web.AppKey("bot", Bot)
 STORAGE = web.AppKey("storage", BaseStorage)
 
-SWITCHES = ("invisible_mode", "notify_nearby", "ask_city", "findable")
+SWITCHES = ("invisible_mode", "notify_nearby", "ask_city", "findable", "send_news")
 
 
 class Refusal(Exception):
@@ -221,9 +222,23 @@ async def home(request: web.Request) -> web.Response:
         data = _home(session, user_id)
         if request.query.get("open"):
             track(session, "webapp_opened", user_id, {"found": len(data["pins"])})
+            item = news.current(session, user_id)
+            data["news"] = {"key": item.key, "text": item.line} if item else None
     if request.query.get("open"):
         data["shortcut"] = await _has_main_app(request.app[BOT])
     return web.json_response(data)
+
+
+@routes.post("/api/news")
+async def news_seen(request: web.Request) -> web.Response:
+    """Карточку о новинке показали или закрыли. Карта сама знает, можно ли её показать."""
+    body = await _body(request)
+    key, done = body.get("key"), body.get("done")
+    if key not in {n.key for n in news.NEWS if n.line} or not isinstance(done, bool):
+        raise BAD
+    with SessionLocal.begin() as session:
+        (news.mark_opened if done else news.mark_shown)(session, request["user"].id, key)
+    return web.json_response({})
 
 
 # --- Статистика, только для автора (Этап 17) ---

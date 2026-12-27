@@ -51,6 +51,10 @@ button:disabled{opacity:.5}
 .person b{display:flex;justify-content:space-between;gap:8px;width:100%;font-size:17px;overflow-wrap:anywhere}
 .person span{font-size:13px;color:var(--muted)}
 
+.news{flex:none;display:flex;align-items:center;gap:8px;padding:10px 4px 10px 16px;border-radius:18px;background:#FFC72C}
+.news p{flex:1;font-size:14px;font-weight:600}
+.news .icon{width:44px;height:44px}
+
 /* Карта */
 .map{position:relative;isolation:isolate;flex:1;min-height:180px;overflow:hidden;touch-action:none}
 .map svg{position:absolute;inset:0;width:100%;height:100%}

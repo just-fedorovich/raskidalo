@@ -2,7 +2,7 @@
 from aiogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup
 
 from src.db.base import SessionLocal
-from src.keyboards import BACK_ROW, FAQ_ROW, MAIN_MENU_KB, STATS_ROWS, is_author
+from src.keyboards import BACK_ROW, FAQ_ROW, MAIN_MENU_KB, NEWS_ROW, STATS_ROWS, is_author
 from src.services.analytics import track
 from src.services.settings import get_see, get_settings, set_see
 
@@ -31,11 +31,13 @@ def _menu(settings, user) -> tuple[str, InlineKeyboardMarkup]:
         (f"🔔 Сообщать, если друг рядом: {_on(settings.notify_nearby)}", "st_nearby"),
         (f"🗓 Раз в месяц спрашивать город: {_on(settings.ask_city)}", "st_ask"),
         (f"🔎 Меня можно найти: {'да' if settings.findable else 'нет'}", "st_find"),
+        (f"📬 Присылать новости бота: {_on(settings.send_news)}", "st_news"),
     )
     kb = InlineKeyboardMarkup(
         inline_keyboard=[
             *([InlineKeyboardButton(text=t, callback_data=d)] for t, d in rows),
             *(STATS_ROWS if is_author(user) else []),
+            NEWS_ROW,
             FAQ_ROW,
             BACK_ROW,
         ]
@@ -94,6 +96,11 @@ async def switch_ask(callback: CallbackQuery) -> None:
 @router.callback_query(F.data == "st_find")
 async def switch_findable(callback: CallbackQuery) -> None:
     await _switch(callback, "findable")
+
+
+@router.callback_query(F.data == "st_news")
+async def switch_news(callback: CallbackQuery) -> None:
+    await _switch(callback, "send_news")
 
 
 @router.callback_query(F.data == "st_back")

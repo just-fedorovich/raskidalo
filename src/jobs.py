@@ -21,6 +21,7 @@ from src.db import split
 from src.db.base import SessionLocal
 from src.handlers.hint_view import request_nudge, roll_nudge
 from src.handlers.nearby import arrival_message, check_message
+from src.handlers.news import letter_kb
 from src.handlers.trips import coming_message, match_message, prompt_message
 from src.services.analytics import track
 from src.services.backup import backup_if_due
@@ -32,6 +33,7 @@ from src.services.nearby import (
     take_city_checks,
     wants_nearby,
 )
+from src.services.news import take_letters
 from src.services.nudge import take_nudges
 from src.services.residence import daily
 from src.services.rolls import purge_old
@@ -151,6 +153,14 @@ async def nudge_newcomers(bot: Bot) -> None:
         await notify(bot, user_id, text, kb, silent=True)
 
 
+async def tell_news(bot: Bot) -> None:
+    """Редкое тихое сообщение тем, кто давно не заходил (ADR-50)."""
+    with SessionLocal.begin() as session:
+        outgoing = [(x.user_id, x.text, letter_kb(x.has_friends)) for x in take_letters(session)]
+    for user_id, text, kb in outgoing:
+        await notify(bot, user_id, text, kb, silent=True)
+
+
 async def backup_database(bot: Bot) -> None:
     """Раз в сутки — копия базы в хранилище Railway (ADR-22)."""
     # В потоке: выгрузка не должна задерживать ответы бота.
@@ -184,6 +194,7 @@ JOBS = [
     announce_matches,
     remind_trips,
     nudge_newcomers,
+    tell_news,
     forget_rolls,
     backup_database,
 ]
